@@ -530,7 +530,7 @@
     const sources = [...new Set(b.stems.map(s => s.source))];
     const st = Object.assign({ q: '', src: '', f: '', sub: '', page: 0 }, JSON.parse(sessionStorage.getItem('nl2_adm_filter') || '{}'));
     $ad.innerHTML = `<section class="card"><div class="row wrapb">
-      <input id="aq" placeholder="ค้นหาข้อความ..." value="${esc(st.q)}" class="grow">
+      <input id="aq" placeholder="ค้นหาข้อความ หรือรหัส stem เช่น G3-S01..." value="${esc(st.q)}" class="grow">
       <select id="asrc"><option value="">ทุกแหล่ง</option>${sources.map(s => `<option ${s === st.src ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
       <select id="af"><option value="">ทั้งหมด</option><option value="nokey" ${st.f === 'nokey' ? 'selected' : ''}>ยังไม่มีเฉลย</option><option value="low" ${st.f === 'low' ? 'selected' : ''}>AI มั่นใจต่ำ</option><option value="ai" ${st.f === 'ai' ? 'selected' : ''}>เฉลย AI ยังไม่ตรวจ</option><option value="checked" ${st.f === 'checked' ? 'selected' : ''}>ตรวจแล้ว</option><option value="n3" ${st.f === 'n3' ? 'selected' : ''}>stem ที่ไม่ใช่ 3 ข้อ</option><option value="gen" ${st.f === 'gen' ? 'selected' : ''}>สร้างโดย AI</option><option value="unusable" ${st.f === 'unusable' ? 'selected' : ''}>มีข้อที่ไม่ใช้ในข้อสอบ</option></select>
       <select id="asub"><option value="">ทุกสาขา</option>${[...new Set(b.stems.map(s => s.subject || 'Other'))].sort().map(x => `<option ${x === st.sub ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
@@ -540,7 +540,7 @@
     function filtered() {
       const q = st.q.trim().toLowerCase();
       return b.stems.filter(s => (!st.src || s.source === st.src) && (!st.sub || (s.subject || 'Other') === st.sub)
-        && (!q || (s.case + ' ' + s.questions.map(x => x.text + ' ' + x.choices.map(c => c.text).join(' ')).join(' ')).toLowerCase().includes(q))
+        && (!q || (s.id + ' ' + s.case + ' ' + s.questions.map(x => x.text + ' ' + x.choices.map(c => c.text).join(' ')).join(' ')).toLowerCase().includes(q))
         && (!st.f || (st.f === 'nokey' ? s.questions.some(x => !x.answer) : st.f === 'low' ? s.questions.some(x => x.confidence === 'low') : st.f === 'ai' ? s.questions.some(x => x.answerSource === 'ai') : st.f === 'checked' ? s.questions.every(x => x.answerSource === 'admin' || x.answerSource === 'pdf') : st.f === 'n3' ? s.questions.length !== 3 : st.f === 'gen' ? s.generated : st.f === 'unusable' ? s.questions.some(x => x.usable === false) : true)));
     }
     function render() {
@@ -548,7 +548,7 @@
       const list = filtered(); const pages = Math.ceil(list.length / PER) || 1; st.page = Math.min(st.page, pages - 1);
       document.getElementById('acount').textContent = `${list.length} stem`;
       document.getElementById('alist').innerHTML = list.slice(st.page * PER, st.page * PER + PER).map(s => `<div class="arow" data-id="${s.id}">
-        <div class="asrc">${esc(s.source)}${s.stemNo ? ' · stem ' + s.stemNo : ''}<br>${esc(s.subject || '')}${s.generated ? ` <span class="tag">AI${s.genType ? ' · ' + esc(s.genType) : ''}</span>` : ''}</div>
+        <div class="asrc">${esc(s.source)}${s.generated ? ' · <b>' + esc(s.id) + '</b>' : s.stemNo ? ' · stem ' + s.stemNo : ''}<br>${esc(s.subject || '')}${s.generated ? ` <span class="tag">AI${s.genType ? ' · ' + esc(s.genType) : ''}</span>` : ''}</div>
         <div class="acase">${esc(s.case.slice(0, 180))}${s.case.length > 180 ? '…' : ''}</div>
         <div class="akeys">${s.questions.map(q => `<span class="k ${!q.answer ? 'none' : q.answerSource === 'admin' || q.answerSource === 'pdf' ? 'ok' : q.confidence === 'low' ? 'low' : 'ai'}" title="${esc(q.text)}">${(q.answer || '?').toUpperCase()}</span>`).join('')}</div></div>`).join('') || '<p class="muted">ไม่พบ</p>';
       document.getElementById('alist').querySelectorAll('.arow').forEach(r => r.onclick = () => editStem(b.byStem[r.dataset.id], render));
