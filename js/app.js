@@ -1,0 +1,676 @@
+/* NL2 Mock Exam — UI */
+(() => {
+  const $app = document.getElementById('app');
+  const $modal = document.getElementById('modal-root');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nl = s => esc(s).replace(/\n/g, '<br>');
+  const KEYS = ['a', 'b', 'c', 'd', 'e'];
+  let tick = null, warned5 = false;
+
+  /* ---------------- helpers ---------------- */
+  function modal(html, { wide = false, onClose } = {}) {
+    $modal.innerHTML = `<div class="overlay"><div class="dialog ${wide ? 'wide' : ''}">${html}</div></div>`;
+    const ov = $modal.firstElementChild;
+    ov.addEventListener('mousedown', e => { if (e.target === ov) { closeModal(); onClose && onClose(); } });
+    return ov.firstElementChild;
+  }
+  function closeModal() { $modal.innerHTML = ''; }
+  function confirmBox(title, body, okText = 'ตกลง', danger = false) {
+    return new Promise(res => {
+      const d = modal(`<h3>${esc(title)}</h3><div class="mb">${body}</div>
+        <div class="row end"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okText)}</button></div>`);
+      d.querySelector('[data-x]').onclick = () => { closeModal(); res(false); };
+      d.querySelector('[data-ok]').onclick = () => { closeModal(); res(true); };
+    });
+  }
+  function toast(msg, kind = '') {
+    const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.classList.add('show'), 10);
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2600);
+  }
+  function download(name, obj) {
+    const blob = new Blob([typeof obj === 'string' ? obj : JSON.stringify(obj, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function pickFile() {
+    return new Promise(res => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
+      i.onchange = () => { const f = i.files[0]; if (!f) return res(null); const r = new FileReader(); r.onload = () => res(r.result); r.readAsText(f); };
+      i.click();
+    });
+  }
+  const fmtTime = ms => { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
+  const fmtDate = t => new Date(t).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+  const go = h => { location.hash = h; };
+  function stopTick() { if (tick) clearInterval(tick); tick = null; }
+
+  function header(user, extra = '') {
+    return `<header class="topbar"><div class="brand" onclick="location.hash='#/home'"><span class="logo">NL2</span> Mock Exam</div>
+      <div class="grow"></div>${extra}
+      ${user ? `<span class="who">${esc(user.name)} ${user.role === 'admin' ? '<span class="tag">admin</span>' : ''}</span>
+      ${user.role === 'admin' ? '<a class="btn small ghost" href="#/admin">ระบบ Admin</a>' : ''}
+      <button class="btn small ghost" id="logout">ออกจากระบบ</button>` : ''}</header>`;
+  }
+  function bindHeader() { const b = document.getElementById('logout'); if (b) b.onclick = async () => { await Store.logout(); go('#/login'); }; }
+
+  function imgsHTML(list) {
+    if (!list || !list.length) return '';
+    return `<div class="imgs">${list.map(src => `<img class="thumb loading" data-img="${esc(src)}" data-zoom="1" alt="กำลังโหลดรูป…">`).join('')}</div>`;
+  }
+  function bindZoom(root) {
+    Store.hydrateImages(root);
+    root.querySelectorAll('[data-zoom]').forEach(im => im.onclick = () => { if (im.src) openZoom(im.src); });
+  }
+  function openZoom(src) {
+    let scale = 1, x = 0, y = 0, drag = null;
+    const d = modal(`<div class="zoombar"><button class="btn small" data-z="-">−</button><button class="btn small" data-z="0">พอดีจอ</button><button class="btn small" data-z="+">+</button><div class="grow"></div><button class="btn small ghost" data-x>ปิด ✕</button></div>
+      <div class="zoomwrap"><img src="${esc(src)}" class="zoomimg" draggable="false"></div>`, { wide: true });
+    d.classList.add('zoomdlg');
+    const img = d.querySelector('.zoomimg'), wrap = d.querySelector('.zoomwrap');
+    const apply = () => img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+    d.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { const z = b.dataset.z; if (z === '+') scale = Math.min(8, scale * 1.3); else if (z === '-') scale = Math.max(0.3, scale / 1.3); else { scale = 1; x = y = 0; } apply(); });
+    d.querySelector('[data-x]').onclick = closeModal;
+    wrap.addEventListener('wheel', e => { e.preventDefault(); scale = Math.min(8, Math.max(0.3, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); apply(); }, { passive: false });
+    wrap.addEventListener('pointerdown', e => { drag = { sx: e.clientX - x, sy: e.clientY - y }; wrap.setPointerCapture(e.pointerId); });
+    wrap.addEventListener('pointermove', e => { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; apply(); } });
+    wrap.addEventListener('pointerup', () => drag = null);
+    wrap.addEventListener('dblclick', () => { scale = scale > 1 ? 1 : 2.5; if (scale === 1) x = y = 0; apply(); });
+  }
+
+  /* ---------------- auth ---------------- */
+  function viewLogin() {
+    $app.innerHTML = header(null) + `<main class="center"><div class="card auth">
+      <h2>เข้าสู่ระบบ</h2><p class="muted">ระบบจำลองการสอบ NL2 (ทันตกรรม) — เฉพาะสมาชิกที่ได้รับอนุมัติ</p>
+      <div class="tabs"><button class="tab on" data-t="in">เข้าสู่ระบบ</button><button class="tab" data-t="up">ขอสมัครสมาชิก</button></div>
+      <form id="f-in"><label>อีเมล<input name="u" type="email" autocomplete="username" required></label>
+        <label>รหัสผ่าน<input name="p" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary block">เข้าสู่ระบบ</button>
+        <p class="tiny"><a href="#" id="forgot">ลืมรหัสผ่าน?</a></p></form>
+      <form id="f-up" hidden><label>อีเมล<input name="u" type="email" autocomplete="username" required></label><label>ชื่อ-นามสกุล<input name="n" required></label>
+        <label>รหัสผ่าน (อย่างน้อย 6 ตัว)<input name="p" type="password" autocomplete="new-password" required></label>
+        <button class="btn primary block">ส่งคำขอสมัคร</button>
+        <p class="tiny muted">สมัครแล้วต้องรอผู้ดูแลระบบอนุมัติก่อนจึงจะเข้าทำข้อสอบได้</p></form>
+      <p class="err" id="err"></p></div></main>`;
+    const fin = document.getElementById('f-in'), fup = document.getElementById('f-up'), err = document.getElementById('err');
+    $app.querySelectorAll('.tab').forEach(t => t.onclick = () => { $app.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t)); fin.hidden = t.dataset.t !== 'in'; fup.hidden = t.dataset.t !== 'up'; err.textContent = ''; });
+    const busy = (f, on) => f.querySelector('button').disabled = on;
+    fin.onsubmit = async e => { e.preventDefault(); busy(fin, true); err.textContent = ''; try { await Store.login(fin.u.value, fin.p.value); } catch (x) { err.textContent = x.message; busy(fin, false); } };
+    fup.onsubmit = async e => { e.preventDefault(); busy(fup, true); err.textContent = ''; try { await Store.register(fup.u.value, fup.n.value, fup.p.value); onAuth(Store.current()); } catch (x) { err.textContent = x.message; busy(fup, false); } };
+    document.getElementById('forgot').onclick = async e => {
+      e.preventDefault(); const em = fin.u.value.trim() || prompt('อีเมลที่ใช้สมัคร'); if (!em) return;
+      try { await Store.resetPassword(em); toast('ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว', 'ok'); } catch (x) { err.textContent = x.message; }
+    };
+  }
+  function viewWaiting(user) {
+    const st = user.status;
+    const msg = st === 'rejected' ? ['บัญชีนี้ไม่ได้รับอนุมัติ', 'หากคิดว่าผิดพลาด กรุณาติดต่อผู้ดูแลระบบ']
+      : st === 'error' ? ['เชื่อมต่อฐานข้อมูลไม่ได้', 'ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่']
+      : ['รอผู้ดูแลระบบอนุมัติ', 'ส่งคำขอสมัครแล้ว เมื่อได้รับอนุมัติจะเข้าทำข้อสอบได้ทันที'];
+    $app.innerHTML = header(user) + `<main class="center"><div class="card auth center-text">
+      <div class="bigicon">${st === 'rejected' ? '⛔' : '⏳'}</div><h2>${msg[0]}</h2><p class="muted">${msg[1]}</p>
+      <p class="tiny muted">${esc(user.email || '')}</p>
+      ${st !== 'rejected' ? '<button class="btn primary" id="recheck">ตรวจสอบอีกครั้ง</button>' : ''}</div></main>`;
+    bindHeader();
+    const b = document.getElementById('recheck');
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      try { if (user.status === 'missing') await Store.createMissingProfile(); const p = await Store.refreshProfile(); onAuth(p); } catch (e) { toast('ยังเชื่อมต่อไม่ได้', 'bad'); b.disabled = false; }
+    };
+  }
+
+  /* ---------------- home ---------------- */
+  function viewHome(user) {
+    const b = Store.bank();
+    const sources = [...new Set(b.stems.map(s => s.source))];
+    const totalQ = b.stems.reduce((n, s) => n + s.questions.length, 0);
+    const keyed = b.stems.reduce((n, s) => n + s.questions.filter(q => q.answer).length, 0);
+    const list = Store.myAttempts(user.username);
+    const act = Store.activeSetId() ? Store.getSet(Store.activeSetId()) : null;
+    const actAttempt = act ? list.find(x => x.setId === act.id && x.parts.some(p => !p.submittedAt)) : null;
+    const actStats = act ? Store.setStats(act) : null;
+    $app.innerHTML = header(user) + `<main class="wrap">
+      <section class="card hero">
+        ${act ? `<div class="muted">ชุดข้อสอบที่เปิดสอบตอนนี้</div><h1>${esc(act.name)}</h1>
+          <div class="facts left"><div><b>${act.parts.length}</b><span>Part</span></div><div><b>${actStats.q}</b><span>ข้อ</span></div><div><b>105</b><span>นาที / Part</span></div></div>
+          <div class="row wrapb">${actAttempt ? `<a class="btn primary big" href="#/prep/${actAttempt.id}">ทำต่อ (Part ${actAttempt.currentPart + 1})</a>` : `<button class="btn primary big" id="startset">เริ่มทำข้อสอบชุดนี้</button>`}</div>`
+        : `<h2>ยังไม่มีชุดข้อสอบที่เปิดสอบ</h2><p class="muted">รอผู้ดูแลระบบเลือกชุดข้อสอบ</p>`}
+      </section>
+      ${user.role === 'admin' ? `<section class="card">
+        <h2>ฝึกแบบสุ่ม (เฉพาะ admin)</h2>
+        <p class="muted">คลังข้อสอบ: ${b.stems.length} stem / ${totalQ} ข้อ (มีเฉลย ${keyed} ข้อ) — สุ่มทีละ stem ไม่ซ้ำกันทั้งชุด</p>
+        <form id="nf" class="grid2">
+          <label>ชื่อชุดสอบ<input name="title" value="สุ่ม ${new Date().toLocaleDateString('th-TH')}"></label>
+          <label>จำนวน Part<select name="parts"><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
+          <label>เวลาต่อ Part (นาที)<input name="minutes" type="number" min="5" max="300" value="105"></label>
+          <label class="chk"><input type="checkbox" name="onlyAnswered"> เฉพาะ stem ที่มีเฉลยครบ</label>
+          <fieldset class="span2"><legend>แหล่งข้อสอบ (ไม่เลือก = ทั้งหมด)</legend><div class="srcs">
+          ${sources.map(s => `<label class="chk"><input type="checkbox" name="src" value="${esc(s)}"> ${esc(s)} <span class="muted">(${b.stems.filter(x => x.source === s).length})</span></label>`).join('')}</div></fieldset>
+          <div class="span2 row end"><button class="btn">สร้างชุดสุ่ม</button></div>
+        </form>
+      </section>` : ''}
+      <section class="card"><h2>ชุดสอบของฉัน</h2>
+        ${list.length ? `<table class="tbl"><thead><tr><th>ชุดสอบ</th><th>สร้างเมื่อ</th><th>ความคืบหน้า</th><th>คะแนน</th><th></th></tr></thead><tbody>
+        ${list.map(a => {
+          const done = a.parts.filter(p => p.submittedAt).length;
+          const sc = a.parts.filter(p => p.submittedAt).map(Store.scorePart);
+          const c = sc.reduce((n, s) => n + s.correct, 0), k = sc.reduce((n, s) => n + s.keyed, 0);
+          return `<tr><td>${esc(a.title)}</td><td>${fmtDate(a.createdAt)}</td><td>${done}/${a.parts.length} Part</td>
+            <td>${done ? `${c}/${k}` : '-'}</td><td class="row end">
+            ${done < a.parts.length ? `<a class="btn small primary" href="#/prep/${a.id}">${a.parts[a.currentPart] && a.parts[a.currentPart].startedAt ? 'ทำต่อ' : 'เริ่ม Part ' + (a.currentPart + 1)}</a>` : ''}
+            ${done ? `<a class="btn small" href="#/result/${a.id}">ผลสอบ/เฉลย</a>` : ''}
+            <button class="btn small ghost" data-del="${a.id}">ลบ</button></td></tr>`;
+        }).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีชุดสอบ</p>'}
+      </section>
+      ${myDisputesHTML(user)}
+    </main>`;
+    bindHeader();
+    const ss = document.getElementById('startset');
+    if (ss) ss.onclick = () => { const a = Store.createAttempt(user.username, { setId: act.id, title: act.name }); go('#/prep/' + a.id); };
+    const f = document.getElementById('nf');
+    if (f) f.onsubmit = e => {
+      e.preventDefault();
+      const srcs = [...f.querySelectorAll('[name=src]:checked')].map(i => i.value);
+      const a = Store.createAttempt(user.username, { title: f.title.value, parts: +f.parts.value, minutes: +f.minutes.value || 105, sources: srcs, onlyAnswered: f.onlyAnswered.checked });
+      if (!a.parts.length) { Store.deleteAttempt(a.id); return toast('ไม่มีข้อสอบตามเงื่อนไขที่เลือก', 'bad'); }
+      const short = a.parts.filter(p => Store.partQuestions(p).length < Store.QPP).length;
+      if (short) toast(`ข้อสอบในคลังไม่พอ บาง Part มีไม่ถึง 75 ข้อ`, 'bad');
+      go('#/prep/' + a.id);
+    };
+    $app.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบชุดสอบ', 'ต้องการลบชุดสอบนี้และคำตอบทั้งหมด?', 'ลบ', true)) { Store.deleteAttempt(bt.dataset.del); route(); } });
+  }
+  function myDisputesHTML(user) {
+    const ds = Store.disputes().filter(d => d.user === user.username).sort((a, b) => b.createdAt - a.createdAt);
+    if (!ds.length) return '';
+    const st = { open: '<span class="tag y">รอพิจารณา</span>', accepted: '<span class="tag g">ยอมรับแล้ว</span>', rejected: '<span class="tag r">ไม่ยอมรับ</span>' };
+    return `<section class="card"><h2>คำโต้แย้งเฉลยของฉัน</h2><table class="tbl"><thead><tr><th>ข้อ</th><th>เสนอคำตอบ</th><th>สถานะ</th><th>หมายเหตุจาก admin</th></tr></thead><tbody>
+      ${ds.map(d => { const r = Store.bank().byQ[d.qid]; return `<tr><td>${r ? esc(r.q.text.slice(0, 70)) : d.qid}</td><td>${esc((d.proposed || '').toUpperCase())}</td><td>${st[d.status]}</td><td>${esc(d.adminNote || '')}</td></tr>`; }).join('')}
+      </tbody></table></section>`;
+  }
+
+  /* ---------------- prep ---------------- */
+  function viewPrep(user, id) {
+    const a = Store.getAttempt(id); if (!a || a.user !== user.username) return go('#/home');
+    const p = a.parts[a.currentPart];
+    if (!p) return go('#/result/' + a.id);
+    if (p.startedAt && !p.submittedAt) return go(`#/exam/${a.id}`);
+    const n = Store.partQuestions(p).length;
+    $app.innerHTML = header(user) + `<main class="center"><div class="card prep">
+      <div class="muted">${esc(a.title)}</div>
+      <h1>Part ${a.currentPart + 1} <span class="muted">/ ${a.parts.length}</span></h1>
+      <div class="facts"><div><b>${n}</b><span>ข้อ</span></div><div><b>${p.stemIds.length}</b><span>stem</span></div><div><b>${p.minutes}</b><span>นาที</span></div></div>
+      <ol class="rules">
+        <li>แต่ละ stem มีข้อมูลเคสอยู่ครึ่งบน และคำถาม 3 ข้อแสดงทีละข้อด้านล่าง</li>
+        <li>เลือกคำตอบแล้วต้องกด <span class="pill g">ยืนยันคำตอบ</span> หรือ <span class="pill y">ไม่แน่ใจ</span> เพื่อบันทึก ข้อที่ยังไม่บันทึกจะเป็น <span class="pill r">สีแดง</span></li>
+        <li>เมื่อหมดเวลา ข้อสีเหลืองจะถูกนับเป็นคำตอบ (กลายเป็นสีเขียว) ส่วนข้อสีแดงถือว่าไม่ได้ตอบ</li>
+        <li>กด 🚩 เพื่อปักธงเตือนตัวเองได้ทุกข้อ / กดที่รูปเพื่อซูม</li>
+        <li>ระบบจะเตือนเมื่อเหลือเวลาน้อยกว่า 5 นาที เวลาเดินต่อแม้ปิดหน้าเว็บ</li>
+        <li>คีย์ลัด: A–E เลือกคำตอบ, Enter ยืนยัน, Shift+Enter ไม่แน่ใจ, ← → เปลี่ยนข้อ, F ปักธง</li>
+      </ol>
+      <div class="row center"><a class="btn ghost" href="#/home">กลับ</a><button class="btn primary big" id="go">เริ่มทำข้อสอบ Part ${a.currentPart + 1}</button></div>
+    </div></main>`;
+    bindHeader();
+    document.getElementById('go').onclick = () => {
+      p.startedAt = Date.now(); p.endAt = p.startedAt + p.minutes * 60000; Store.saveAttempt(a); go(`#/exam/${a.id}`);
+    };
+  }
+
+  /* ---------------- exam ---------------- */
+  function viewExam(user, id) {
+    const a = Store.getAttempt(id); if (!a || a.user !== user.username) return go('#/home');
+    const pi = a.currentPart, p = a.parts[pi];
+    if (!p || !p.startedAt) return go('#/prep/' + id);
+    if (p.submittedAt) return go('#/partdone/' + id);
+    const qs = Store.partQuestions(p);
+    let cur = Math.min(p.cursor || 0, qs.length - 1);
+    const pending = {}; // qid -> choice selected but not saved
+    warned5 = !!p.warned5;
+
+    $app.innerHTML = `<div class="exam">
+      <header class="topbar exambar"><div class="brand"><span class="logo">NL2</span> ${esc(a.title)}</div>
+        <div class="partlbl">Part ${pi + 1}/${a.parts.length}</div><div class="grow"></div>
+        <div class="counts" id="counts"></div>
+        <div class="timer" id="timer">--:--</div>
+        <button class="btn small danger" id="submit">ส่งคำตอบ Part นี้</button></header>
+      <div class="warnbar" id="warnbar" hidden>⚠️ เหลือเวลาน้อยกว่า 5 นาที</div>
+      <div class="exambody">
+        <aside class="nav"><div class="navgrid" id="navgrid"></div>
+          <div class="legend"><span><i class="sq r"></i>ยังไม่บันทึก</span><span><i class="sq y"></i>ไม่แน่ใจ</span><span><i class="sq g"></i>ยืนยันแล้ว</span><span>🚩 ปักธง</span></div>
+          <div class="navfilter"><button class="btn tiny ghost" data-jump="r">ข้อแดงถัดไป</button><button class="btn tiny ghost" data-jump="y">ข้อเหลืองถัดไป</button><button class="btn tiny ghost" data-jump="f">ธงถัดไป</button></div>
+        </aside>
+        <section class="qpane">
+          <div class="stem" id="stem"></div>
+          <div class="question" id="question"></div>
+        </section>
+      </div></div>`;
+
+    const $grid = document.getElementById('navgrid'), $stem = document.getElementById('stem'), $q = document.getElementById('question');
+    const status = q => { const s = p.answers[q.id]; if (!s || !s.choice || pending[q.id] !== undefined && pending[q.id] !== s.choice) return 'r'; return s.status === 'yellow' ? 'y' : 'g'; };
+    function renderNav() {
+      $grid.innerHTML = qs.map((x, i) => {
+        const st = status(x.q); const newStem = i === 0 || qs[i - 1].stem.id !== x.stem.id;
+        return `<button class="nq ${st} ${i === cur ? 'cur' : ''} ${newStem ? 'ns' : ''}" data-i="${i}" title="Stem ${p.stemIds.indexOf(x.stem.id) + 1}">${i + 1}${p.flags[x.q.id] ? '<em>🚩</em>' : ''}</button>`;
+      }).join('');
+      $grid.querySelectorAll('.nq').forEach(b => b.onclick = () => show(+b.dataset.i));
+      const c = { r: 0, y: 0, g: 0 }; qs.forEach(x => c[status(x.q)]++);
+      document.getElementById('counts').innerHTML = `<span class="pill g">${c.g}</span><span class="pill y">${c.y}</span><span class="pill r">${c.r}</span>`;
+    }
+    let lastStem = null;
+    function show(i) {
+      cur = Math.max(0, Math.min(qs.length - 1, i)); p.cursor = cur; Store.saveAttempt(a);
+      const { stem, q, idxInStem, nInStem } = qs[cur];
+      const sNo = p.stemIds.indexOf(stem.id) + 1;
+      const first = qs.findIndex(x => x.stem.id === stem.id);
+      if (lastStem !== stem.id) {
+        $stem.innerHTML = `<div class="stemhead">STEM ${sNo} <span class="muted">— ข้อ ${first + 1}–${first + nInStem}</span></div>
+          <div class="case">${nl(stem.case)}</div>${imgsHTML(stem.images)}`;
+        bindZoom($stem); $stem.scrollTop = 0; lastStem = stem.id;
+      }
+      const saved = p.answers[q.id] || {};
+      const sel = pending[q.id] !== undefined ? pending[q.id] : saved.choice;
+      $q.innerHTML = `<div class="qhead"><span class="qno">ข้อ ${cur + 1}</span><span class="muted">(${idxInStem + 1}/${nInStem} ของ stem นี้)</span>
+          <span class="st ${status(q)}">${{ r: 'ยังไม่บันทึก', y: 'ไม่แน่ใจ', g: 'ยืนยันแล้ว' }[status(q)]}</span>
+          <div class="grow"></div><button class="btn small ${p.flags[q.id] ? 'flagon' : 'ghost'}" id="flag">🚩 ${p.flags[q.id] ? 'เอาธงออก' : 'ปักธง'}</button></div>
+        <div class="qtext">${nl(q.text)}</div>${imgsHTML(q.images)}
+        <div class="choices">${q.choices.map(c => `<label class="choice ${sel === c.key ? 'sel' : ''}"><input type="radio" name="ch" value="${c.key}" ${sel === c.key ? 'checked' : ''}><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span></label>`).join('')}</div>
+        <div class="qactions"><button class="btn" id="prev" ${cur === 0 ? 'disabled' : ''}>◀ ก่อนหน้า</button><div class="grow"></div>
+          <button class="btn yellow" id="unsure">ไม่แน่ใจ (บันทึก)</button><button class="btn green" id="confirm">ยืนยันคำตอบ</button>
+          <div class="grow"></div><button class="btn" id="next" ${cur === qs.length - 1 ? 'disabled' : ''}>ถัดไป ▶</button></div>`;
+      bindZoom($q);
+      $q.querySelectorAll('input[name=ch]').forEach(r => r.onchange = () => { pending[q.id] = r.value; show(cur); renderNav(); });
+      document.getElementById('flag').onclick = toggleFlag;
+      document.getElementById('prev').onclick = () => show(cur - 1);
+      document.getElementById('next').onclick = () => show(cur + 1);
+      document.getElementById('unsure').onclick = () => save('yellow');
+      document.getElementById('confirm').onclick = () => save('green');
+      renderNav();
+      const nb = $grid.querySelector('.cur'); if (nb) nb.scrollIntoView({ block: 'nearest' });
+    }
+    function save(kind) {
+      const q = qs[cur].q; const choice = pending[q.id] !== undefined ? pending[q.id] : (p.answers[q.id] || {}).choice;
+      if (!choice) return toast('กรุณาเลือกคำตอบก่อน', 'bad');
+      p.answers[q.id] = { choice, status: kind, at: Date.now() }; delete pending[q.id]; Store.saveAttempt(a);
+      if (kind === 'green' && cur < qs.length - 1) show(cur + 1); else show(cur);
+    }
+    function toggleFlag() { const q = qs[cur].q; if (p.flags[q.id]) delete p.flags[q.id]; else p.flags[q.id] = true; Store.saveAttempt(a); show(cur); }
+    function jump(kind) {
+      for (let k = 1; k <= qs.length; k++) { const i = (cur + k) % qs.length; const q = qs[i].q; if (kind === 'f' ? p.flags[q.id] : status(q) === kind) return show(i); }
+      toast('ไม่พบข้อที่ต้องการ');
+    }
+    $app.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => jump(b.dataset.jump));
+
+    function finish(auto) {
+      stopTick(); document.removeEventListener('keydown', onKey);
+      // time up/submit: unsure (yellow) answers are counted as final (green)
+      Object.values(p.answers).forEach(x => { if (x.status === 'yellow') x.status = 'green'; });
+      p.submittedAt = Date.now(); p.autoSubmitted = !!auto; a.currentPart = pi + 1; Store.saveAttempt(a); Store.flush();
+      go('#/partdone/' + a.id);
+    }
+    document.getElementById('submit').onclick = async () => {
+      const c = { r: 0, y: 0, g: 0 }; qs.forEach(x => c[status(x.q)]++);
+      const fl = Object.keys(p.flags).length;
+      if (await confirmBox('ส่งคำตอบ Part ' + (pi + 1), `<p>ยืนยันแล้ว <b class="tg">${c.g}</b> · ไม่แน่ใจ <b class="ty">${c.y}</b> · ยังไม่บันทึก <b class="tr">${c.r}</b> · ปักธง ${fl}</p><p>เมื่อส่งแล้วจะกลับมาแก้ไม่ได้ ข้อสีเหลืองจะถูกนับเป็นคำตอบ</p>`, 'ส่งคำตอบ', true)) finish(false);
+    };
+    const $t = document.getElementById('timer'), $w = document.getElementById('warnbar');
+    function onTick() {
+      const left = p.endAt - Date.now();
+      $t.textContent = fmtTime(left);
+      const low = left < 5 * 60000;
+      $t.classList.toggle('low', low); $w.hidden = !low;
+      if (low && !warned5 && left > 0) {
+        warned5 = true; p.warned5 = true; Store.saveAttempt(a);
+        modal(`<h3>⚠️ เหลือเวลาน้อยกว่า 5 นาที</h3><p>ตรวจสอบข้อสีแดง (ยังไม่บันทึก) ให้เรียบร้อย ข้อสีเหลืองจะถูกนับเป็นคำตอบเมื่อหมดเวลา</p><div class="row end"><button class="btn primary" id="okw">รับทราบ</button></div>`);
+        document.getElementById('okw').onclick = closeModal;
+        try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const o = ctx.createOscillator(); o.frequency.value = 880; o.connect(ctx.destination); o.start(); setTimeout(() => o.stop(), 400); } catch (e) {}
+      }
+      if (left <= 0) { closeModal(); finish(true); }
+    }
+    function onKey(e) {
+      if ($modal.innerHTML || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'radio') return;
+      const k = e.key.toLowerCase();
+      if (KEYS.includes(k) || ['1', '2', '3', '4', '5'].includes(k)) { const key = KEYS.includes(k) ? k : KEYS[+k - 1]; const q = qs[cur].q; if (q.choices.some(c => c.key === key)) { pending[q.id] = key; show(cur); } }
+      else if (e.key === 'ArrowRight') show(cur + 1);
+      else if (e.key === 'ArrowLeft') show(cur - 1);
+      else if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey ? 'yellow' : 'green'); }
+      else if (k === 'f') toggleFlag();
+    }
+    document.addEventListener('keydown', onKey);
+    window.__examCleanup = () => document.removeEventListener('keydown', onKey);
+    show(cur); onTick(); stopTick(); tick = setInterval(onTick, 500);
+  }
+
+  /* ---------------- part done ---------------- */
+  function viewPartDone(user, id) {
+    const a = Store.getAttempt(id); if (!a || a.user !== user.username) return go('#/home');
+    const pi = a.currentPart - 1, p = a.parts[pi];
+    const s = Store.scorePart(p);
+    const more = a.currentPart < a.parts.length;
+    $app.innerHTML = header(user) + `<main class="center"><div class="card prep">
+      <h1>${p.autoSubmitted ? '⏰ หมดเวลา' : '✅ ส่งคำตอบแล้ว'}</h1><p class="muted">${esc(a.title)} — Part ${pi + 1}</p>
+      <p>ตอบไป ${s.answered}/${s.total} ข้อ</p>
+      <div id="sc" hidden class="bigscore">${s.correct}<span>/ ${s.keyed}</span></div>
+      <p class="tiny muted" id="scn" hidden>${s.keyed < s.total ? `คิดคะแนนจาก ${s.keyed} ข้อที่มีเฉลย (อีก ${s.total - s.keyed} ข้อยังไม่มีเฉลย)` : ''}</p>
+      <div class="row center wrapb">
+        <button class="btn" id="show">ดูคะแนนเบื้องต้น</button>
+        <a class="btn" href="#/result/${a.id}/${pi}">ดูเฉลยและคำอธิบาย</a>
+        ${more ? `<a class="btn primary" href="#/prep/${a.id}">ไป Part ${a.currentPart + 1}</a>` : `<a class="btn primary" href="#/result/${a.id}">สรุปผลทั้งชุด</a>`}
+      </div></div></main>`;
+    bindHeader();
+    document.getElementById('show').onclick = () => { document.getElementById('sc').hidden = false; document.getElementById('scn').hidden = false; };
+  }
+
+  /* ---------------- results & review ---------------- */
+  function viewResult(user, id, partArg) {
+    const a = Store.getAttempt(id); if (!a || (a.user !== user.username && user.role !== 'admin')) return go('#/home');
+    const done = a.parts.map((p, i) => ({ p, i })).filter(x => x.p.submittedAt);
+    if (!done.length) return go('#/home');
+    let pi = partArg !== undefined ? +partArg : done[0].i;
+    if (!a.parts[pi] || !a.parts[pi].submittedAt) pi = done[0].i;
+    const sc = done.map(x => Object.assign({ i: x.i }, Store.scorePart(x.p)));
+    const C = sc.reduce((n, s) => n + s.correct, 0), K = sc.reduce((n, s) => n + s.keyed, 0);
+    const p = a.parts[pi], qs = Store.partQuestions(p);
+    let filter = 'all';
+    $app.innerHTML = header(user) + `<main class="wrap">
+      <section class="card"><h2>ผลสอบ: ${esc(a.title)}</h2>
+        <div class="scores">${sc.map(s => `<a class="scorebox ${s.i === pi ? 'on' : ''}" href="#/result/${a.id}/${s.i}"><div>Part ${s.i + 1}</div><b>${s.correct}<small>/${s.keyed}</small></b><div class="muted tiny">${s.keyed ? Math.round(s.correct / s.keyed * 100) : 0}%</div></a>`).join('')}
+        <div class="scorebox total"><div>รวม</div><b>${C}<small>/${K}</small></b><div class="muted tiny">${K ? Math.round(C / K * 100) : 0}%</div></div></div>
+        <p class="tiny muted">เฉลยส่วนใหญ่สร้างโดย AI และกำลังรอตรวจทาน หากเห็นว่าเฉลยผิดกด "โต้แย้งเฉลย" ได้ในแต่ละข้อ</p>
+      </section>
+      <section class="card"><div class="row"><h2>เฉลย Part ${pi + 1}</h2><div class="grow"></div>
+        <select id="flt"><option value="all">ทุกข้อ</option><option value="wrong">ตอบผิด/ไม่ได้ตอบ</option><option value="right">ตอบถูก</option><option value="flag">ปักธง</option></select></div>
+        <div id="rv"></div></section></main>`;
+    bindHeader();
+    const $rv = document.getElementById('rv');
+    function render() {
+      let lastStem = null; let html = '';
+      qs.forEach((x, i) => {
+        const ans = (p.answers[x.q.id] || {}).choice; const ok = x.q.answer && ans === x.q.answer;
+        if (filter === 'wrong' && (ok || !x.q.answer)) return;
+        if (filter === 'right' && !ok) return;
+        if (filter === 'flag' && !p.flags[x.q.id]) return;
+        if (lastStem !== x.stem.id) {
+          if (lastStem) html += '</div>';
+          html += `<div class="rstem"><div class="stemhead">STEM ${p.stemIds.indexOf(x.stem.id) + 1} <span class="muted tiny">${esc(x.stem.source)}</span></div><div class="case">${nl(x.stem.case)}</div>${imgsHTML(x.stem.images)}`;
+          lastStem = x.stem.id;
+        }
+        const srcLabel = { ai: 'เฉลยโดย AI', pdf: 'เฉลยจากไฟล์ต้นฉบับ', admin: 'ตรวจโดย admin' }[x.q.answerSource] || '';
+        html += `<div class="rq ${!x.q.answer ? 'nokey' : ok ? 'right' : 'wrong'}">
+          <div class="qhead"><span class="qno">ข้อ ${i + 1}</span>${p.flags[x.q.id] ? '🚩' : ''}
+            <span class="st ${!x.q.answer ? '' : ok ? 'g' : 'r'}">${!x.q.answer ? 'ยังไม่มีเฉลย' : ok ? 'ถูก' : ans ? 'ผิด' : 'ไม่ได้ตอบ'}</span><div class="grow"></div>
+            <button class="btn tiny ghost" data-disp="${x.q.id}">โต้แย้งเฉลย</button></div>
+          <div class="qtext">${nl(x.q.text)}</div>${imgsHTML(x.q.images)}
+          <div class="choices ro">${x.q.choices.map(c => `<div class="choice ${c.key === x.q.answer ? 'key' : ''} ${c.key === ans && c.key !== x.q.answer ? 'mine' : ''}"><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span>${c.key === ans ? '<em>คำตอบของคุณ</em>' : ''}</div>`).join('')}</div>
+          <details class="expl" ${filter !== 'all' ? 'open' : ''}><summary>คำอธิบาย ${srcLabel ? `<span class="tag">${srcLabel}</span>` : ''} ${x.q.confidence && x.q.answerSource === 'ai' ? `<span class="tag ${x.q.confidence === 'low' ? 'r' : x.q.confidence === 'medium' ? 'y' : 'g'}">ความมั่นใจ ${x.q.confidence}</span>` : ''}</summary>
+            <div>${x.q.explanation ? nl(x.q.explanation) : '<span class="muted">ยังไม่มีคำอธิบาย</span>'}</div></details></div>`;
+      });
+      if (lastStem) html += '</div>';
+      $rv.innerHTML = html || '<p class="muted">ไม่มีข้อที่ตรงกับตัวกรอง</p>';
+      bindZoom($rv);
+      $rv.querySelectorAll('[data-disp]').forEach(b => b.onclick = () => disputeDialog(user, a, b.dataset.disp));
+    }
+    document.getElementById('flt').onchange = e => { filter = e.target.value; render(); };
+    render();
+  }
+  function disputeDialog(user, a, qid) {
+    const { q } = Store.bank().byQ[qid];
+    const d = modal(`<h3>โต้แย้งเฉลย</h3><div class="qtext">${nl(q.text)}</div>
+      <p>เฉลยปัจจุบัน: <b>${(q.answer || '-').toUpperCase()}</b></p>
+      <label>คำตอบที่คิดว่าถูก<select id="pa">${q.choices.map(c => `<option value="${c.key}">${c.key.toUpperCase()}. ${esc(c.text.slice(0, 80))}</option>`).join('')}</select></label>
+      <label>เหตุผล / แหล่งอ้างอิง<textarea id="rs" rows="4" placeholder="เช่น อ้างอิงตำรา ... หน้า ..."></textarea></label>
+      <div class="row end"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>ส่งถึง admin</button></div>`);
+    d.querySelector('[data-x]').onclick = closeModal;
+    d.querySelector('[data-ok]').onclick = () => {
+      const rs = d.querySelector('#rs').value.trim(); if (!rs) return toast('กรุณาใส่เหตุผล', 'bad');
+      Store.addDispute({ user: user.username, attemptId: a.id, qid, proposed: d.querySelector('#pa').value, current: q.answer, reason: rs });
+      closeModal(); toast('ส่งคำโต้แย้งแล้ว', 'ok');
+    };
+  }
+
+  /* ---------------- admin ---------------- */
+  function viewAdmin(user, tab = 'bank') {
+    if (user.role !== 'admin') return go('#/home');
+    const open = Store.disputes().filter(d => d.status === 'open').length;
+    const pend = Store.users().filter(u => u.status === 'pending').length;
+    const tabs = [['sets', 'ชุดข้อสอบ'], ['bank', 'คลังข้อสอบ'], ['disputes', `คำโต้แย้ง${open ? ` <span class="badge">${open}</span>` : ''}`], ['users', `ผู้ใช้${pend ? ` <span class="badge">${pend}</span>` : ''}`], ['data', 'นำเข้า/สำรองข้อมูล']];
+    $app.innerHTML = header(user) + `<main class="wrap"><nav class="tabs big">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'on' : ''}" href="#/admin/${k}">${l}</a>`).join('')}</nav><div id="ad"></div></main>`;
+    bindHeader();
+    const $ad = document.getElementById('ad');
+    (({ sets: adminSets, bank: adminBank, disputes: adminDisputes, users: adminUsers, data: adminData })[tab] || adminSets)($ad, user);
+  }
+
+  function adminSets($ad, me) {
+    const list = Store.sets(); const act = Store.activeSetId(); const b = Store.bank();
+    const open = sessionStorage.getItem('nl2_set_open');
+    $ad.innerHTML = `<section class="card"><div class="row"><h2>ชุดข้อสอบ (${list.length})</h2><div class="grow"></div>
+        <input id="nsname" placeholder="ชื่อชุดใหม่" value="ชุดที่ ${list.length + 1}"><button class="btn primary" id="gen">+ สุ่มสร้างชุดใหม่</button></div>
+      <p class="muted tiny">ชุดละ 4 Part × 75 ข้อ สุ่มทั้ง stem โดยเลือก stem ที่ยังไม่อยู่ในชุดอื่นก่อน · นักศึกษาจะเห็นเฉพาะชุดที่ "เปิดสอบ"</p>
+      <table class="tbl"><thead><tr><th>เปิดสอบ</th><th>ชื่อชุด</th><th>ข้อ</th><th>มีเฉลย</th><th>AI มั่นใจต่ำ</th><th>คนทำแล้ว</th><th></th></tr></thead><tbody>
+      <tr><td><input type="radio" name="act" value="" ${!act ? 'checked' : ''}></td><td class="muted" colspan="6">ปิดการสอบ (ไม่มีชุดที่เปิด)</td></tr>
+      ${list.map(st => { const x = Store.setStats(st); const n = Store.attempts().filter(a => a.setId === st.id).length;
+        return `<tr class="${st.id === act ? 'actrow' : ''}"><td><input type="radio" name="act" value="${st.id}" ${st.id === act ? 'checked' : ''}></td>
+        <td><b>${esc(st.name)}</b>${x.missing ? ` <span class="tag r">stem หาย ${x.missing}</span>` : ''}</td><td>${x.q}</td><td>${x.keyed}</td><td>${x.low}</td><td>${n}</td>
+        <td class="row end"><button class="btn tiny" data-open="${st.id}">${open === st.id ? 'ซ่อน' : 'ดู/แก้ไข'}</button><button class="btn tiny" data-ren="${st.id}">เปลี่ยนชื่อ</button><button class="btn tiny danger" data-del="${st.id}">ลบ</button></td></tr>`; }).join('')}
+      </tbody></table></section><div id="setdetail"></div>`;
+    $ad.querySelectorAll('[name=act]').forEach(r => r.onchange = () => { Store.setActive(r.value); toast(r.value ? 'เปิดสอบชุด "' + Store.getSet(r.value).name + '" แล้ว' : 'ปิดการสอบแล้ว', 'ok'); adminSets($ad, me); });
+    document.getElementById('gen').onclick = () => { const st = Store.generateSet(document.getElementById('nsname').value.trim() || 'ชุดใหม่'); const x = Store.setStats(st); toast(`สร้าง "${st.name}" ${x.q} ข้อ`, 'ok'); sessionStorage.setItem('nl2_set_open', st.id); adminSets($ad, me); };
+    $ad.querySelectorAll('[data-open]').forEach(bt => bt.onclick = () => { sessionStorage.setItem('nl2_set_open', open === bt.dataset.open ? '' : bt.dataset.open); adminSets($ad, me); });
+    $ad.querySelectorAll('[data-ren]').forEach(bt => bt.onclick = () => { const st = Store.getSet(bt.dataset.ren); const n = prompt('ชื่อชุดใหม่', st.name); if (n) { st.name = n; Store.updateSet(st); adminSets($ad, me); } });
+    $ad.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบชุดข้อสอบ', 'ลบชุดนี้? (ประวัติการสอบของนักศึกษายังอยู่)', 'ลบ', true)) { Store.deleteSet(bt.dataset.del); adminSets($ad, me); } });
+    const st = open && Store.getSet(open); if (!st) return;
+    const det = document.getElementById('setdetail');
+    det.innerHTML = `<section class="card"><h2>${esc(st.name)}</h2>${st.parts.map((ids, pi) => { const n = ids.reduce((k, id) => k + (b.byStem[id] ? Store.usableQs(b.byStem[id]).length : 0), 0);
+      return `<h3>Part ${pi + 1} <span class="muted tiny">${ids.length} stem · ${n} ข้อ</span></h3>${ids.map((id, i) => { const s = b.byStem[id]; if (!s) return `<div class="arow"><div class="asrc">${esc(id)}</div><div class="acase tr">ไม่พบ stem นี้ในคลัง</div><div><button class="btn tiny" data-swap="${pi}|${id}">สุ่มเปลี่ยน</button></div></div>`;
+        return `<div class="arow"><div class="asrc">${i + 1}. ${esc(s.source)} · ${esc(s.subject || '')}</div><div class="acase" data-edit="${id}">${esc(s.case.slice(0, 140))}…</div>
+        <div class="row"><span class="akeys">${Store.usableQs(s).map(q => `<span class="k ${!q.answer ? 'none' : q.answerSource === 'admin' || q.answerSource === 'pdf' ? 'ok' : q.confidence === 'low' ? 'low' : 'ai'}">${(q.answer || '?').toUpperCase()}</span>`).join('')}</span><button class="btn tiny" data-swap="${pi}|${id}">สุ่มเปลี่ยน</button></div></div>`; }).join('')}`; }).join('')}</section>`;
+    det.querySelectorAll('[data-swap]').forEach(bt => bt.onclick = () => { const [pi, id] = bt.dataset.swap.split('|'); const r = Store.replaceStemInSet(st.id, +pi, id); toast(r ? 'เปลี่ยนเป็น ' + r.source : 'ไม่มี stem ให้เปลี่ยน', r ? 'ok' : 'bad'); adminSets($ad, me); });
+    det.querySelectorAll('[data-edit]').forEach(el => { el.style.cursor = 'pointer'; el.onclick = () => editStem(b.byStem[el.dataset.edit], () => adminSets($ad, me)); });
+  }
+
+  function adminBank($ad) {
+    const b = Store.bank();
+    const sources = [...new Set(b.stems.map(s => s.source))];
+    const st = Object.assign({ q: '', src: '', f: '', sub: '', page: 0 }, JSON.parse(sessionStorage.getItem('nl2_adm_filter') || '{}'));
+    $ad.innerHTML = `<section class="card"><div class="row wrapb">
+      <input id="aq" placeholder="ค้นหาข้อความ..." value="${esc(st.q)}" class="grow">
+      <select id="asrc"><option value="">ทุกแหล่ง</option>${sources.map(s => `<option ${s === st.src ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <select id="af"><option value="">ทั้งหมด</option><option value="nokey" ${st.f === 'nokey' ? 'selected' : ''}>ยังไม่มีเฉลย</option><option value="low" ${st.f === 'low' ? 'selected' : ''}>AI มั่นใจต่ำ</option><option value="ai" ${st.f === 'ai' ? 'selected' : ''}>เฉลย AI ยังไม่ตรวจ</option><option value="checked" ${st.f === 'checked' ? 'selected' : ''}>ตรวจแล้ว</option><option value="n3" ${st.f === 'n3' ? 'selected' : ''}>stem ที่ไม่ใช่ 3 ข้อ</option><option value="gen" ${st.f === 'gen' ? 'selected' : ''}>สร้างโดย AI</option><option value="unusable" ${st.f === 'unusable' ? 'selected' : ''}>มีข้อที่ไม่ใช้ในข้อสอบ</option></select>
+      <select id="asub"><option value="">ทุกสาขา</option>${[...new Set(b.stems.map(s => s.subject || 'Other'))].sort().map(x => `<option ${x === st.sub ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <button class="btn primary" id="addstem">+ เพิ่ม stem</button></div>
+      <p class="tiny muted" id="acount"></p><div id="alist"></div><div class="row center" id="apager"></div></section>`;
+    const PER = 30;
+    function filtered() {
+      const q = st.q.trim().toLowerCase();
+      return b.stems.filter(s => (!st.src || s.source === st.src) && (!st.sub || (s.subject || 'Other') === st.sub)
+        && (!q || (s.case + ' ' + s.questions.map(x => x.text + ' ' + x.choices.map(c => c.text).join(' ')).join(' ')).toLowerCase().includes(q))
+        && (!st.f || (st.f === 'nokey' ? s.questions.some(x => !x.answer) : st.f === 'low' ? s.questions.some(x => x.confidence === 'low') : st.f === 'ai' ? s.questions.some(x => x.answerSource === 'ai') : st.f === 'checked' ? s.questions.every(x => x.answerSource === 'admin' || x.answerSource === 'pdf') : st.f === 'n3' ? s.questions.length !== 3 : st.f === 'gen' ? s.generated : st.f === 'unusable' ? s.questions.some(x => x.usable === false) : true)));
+    }
+    function render() {
+      sessionStorage.setItem('nl2_adm_filter', JSON.stringify(st));
+      const list = filtered(); const pages = Math.ceil(list.length / PER) || 1; st.page = Math.min(st.page, pages - 1);
+      document.getElementById('acount').textContent = `${list.length} stem`;
+      document.getElementById('alist').innerHTML = list.slice(st.page * PER, st.page * PER + PER).map(s => `<div class="arow" data-id="${s.id}">
+        <div class="asrc">${esc(s.source)}${s.stemNo ? ' · stem ' + s.stemNo : ''}<br>${esc(s.subject || '')}${s.generated ? ' <span class="tag">AI</span>' : ''}</div>
+        <div class="acase">${esc(s.case.slice(0, 180))}${s.case.length > 180 ? '…' : ''}</div>
+        <div class="akeys">${s.questions.map(q => `<span class="k ${!q.answer ? 'none' : q.answerSource === 'admin' || q.answerSource === 'pdf' ? 'ok' : q.confidence === 'low' ? 'low' : 'ai'}" title="${esc(q.text)}">${(q.answer || '?').toUpperCase()}</span>`).join('')}</div></div>`).join('') || '<p class="muted">ไม่พบ</p>';
+      document.getElementById('alist').querySelectorAll('.arow').forEach(r => r.onclick = () => editStem(b.byStem[r.dataset.id], render));
+      document.getElementById('apager').innerHTML = pages > 1 ? `<button class="btn small" ${st.page ? '' : 'disabled'} data-p="-1">◀</button><span>หน้า ${st.page + 1}/${pages}</span><button class="btn small" ${st.page < pages - 1 ? '' : 'disabled'} data-p="1">▶</button>` : '';
+      document.getElementById('apager').querySelectorAll('[data-p]').forEach(x => x.onclick = () => { st.page += +x.dataset.p; render(); window.scrollTo(0, 0); });
+    }
+    let t; document.getElementById('aq').oninput = e => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value; st.page = 0; render(); }, 250); };
+    document.getElementById('asrc').onchange = e => { st.src = e.target.value; st.page = 0; render(); };
+    document.getElementById('af').onchange = e => { st.f = e.target.value; st.page = 0; render(); };
+    document.getElementById('asub').onchange = e => { st.sub = e.target.value; st.page = 0; render(); };
+    document.getElementById('addstem').onclick = () => editStem({ id: Store.uid('s'), source: 'เพิ่มโดย admin', case: '', images: [], questions: [0, 1, 2].map(i => ({ id: Store.uid('q'), text: '', choices: KEYS.map(k => ({ key: k, text: '' })), answer: '', explanation: '' })) }, () => { viewAdmin(Store.current(), 'bank'); }, true);
+    render();
+  }
+
+  function editStem(stem, after, isNew) {
+    const s = JSON.parse(JSON.stringify(stem));
+    const d = modal(`<h3>${isNew ? 'เพิ่ม' : 'แก้ไข'} stem <span class="muted tiny">${esc(s.id)}</span></h3>
+      <div class="grid2"><label>แหล่งที่มา<input id="e-src" value="${esc(s.source)}"></label><label>วิชา/หัวข้อ<input id="e-sub" value="${esc(s.subject || '')}"></label></div>
+      <label>ข้อมูลเคส (stem)<textarea id="e-case" rows="5">${esc(s.case)}</textarea></label>
+      <label>รูปประกอบ stem (บรรทัดละ 1 รูป: img/… ในฐานข้อมูล หรือ URL)<textarea id="e-img" rows="2">${esc((s.images || []).join('\n'))}</textarea></label>
+      <div class="row"><label class="btn small">อัปโหลดรูปใหม่<input type="file" accept="image/*" id="e-up" hidden multiple></label><span class="tiny muted" id="e-upmsg"></span></div>
+      <div id="e-prev"></div>
+      <div id="e-qs"></div>
+      <div class="row"><button class="btn small" id="e-addq">+ เพิ่มคำถาม</button><div class="grow"></div>
+        ${isNew ? '' : '<button class="btn danger small" id="e-del">ลบ stem</button>'}
+        <button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" id="e-save">บันทึก</button></div>`, { wide: true });
+    const $qs = d.querySelector('#e-qs');
+    function drawQs() {
+      $qs.innerHTML = s.questions.map((q, i) => `<fieldset class="eq" data-i="${i}"><legend>คำถามที่ ${i + 1} <label class="chk inl"><input type="checkbox" data-f="usable" ${q.usable !== false ? 'checked' : ''}> ใช้ในข้อสอบ</label>${q.choicesAdded ? ' <span class="tag y">AI เติมตัวเลือก</span>' : ''} <button class="btn tiny ghost" data-rmq="${i}">ลบ</button></legend>
+        <textarea data-f="text" rows="2" placeholder="คำถาม">${esc(q.text)}</textarea>
+        ${q.choices.map((c, j) => `<div class="row"><b>${c.key.toUpperCase()}</b><input data-c="${j}" value="${esc(c.text)}" class="grow"></div>`).join('')}
+        <div class="grid2"><label>เฉลย<select data-f="answer"><option value="">— ยังไม่มี —</option>${q.choices.map(c => `<option ${q.answer === c.key ? 'selected' : ''}>${c.key}</option>`).join('')}</select></label>
+        <label>สถานะเฉลย<select data-f="answerSource"><option value="ai" ${q.answerSource === 'ai' ? 'selected' : ''}>AI (ยังไม่ตรวจ)</option><option value="admin" ${q.answerSource === 'admin' || !q.answerSource ? 'selected' : ''}>ตรวจแล้วโดย admin</option><option value="pdf" ${q.answerSource === 'pdf' ? 'selected' : ''}>จากไฟล์ต้นฉบับ</option></select></label></div>
+        <textarea data-f="explanation" rows="3" placeholder="คำอธิบาย">${esc(q.explanation || '')}</textarea>
+        <input data-f="images" placeholder="รูปของคำถาม (คั่นด้วย ,)" value="${esc((q.images || []).join(','))}"></fieldset>`).join('');
+      $qs.querySelectorAll('[data-rmq]').forEach(bt => bt.onclick = e => { e.preventDefault(); collect(); s.questions.splice(+bt.dataset.rmq, 1); drawQs(); });
+    }
+    function collect() {
+      s.source = d.querySelector('#e-src').value.trim(); s.subject = d.querySelector('#e-sub').value.trim();
+      s.case = d.querySelector('#e-case').value; s.images = d.querySelector('#e-img').value.split('\n').map(x => x.trim()).filter(Boolean);
+      $qs.querySelectorAll('.eq').forEach(fs => {
+        const q = s.questions[+fs.dataset.i];
+        const prevAns = q.answer;
+        q.text = fs.querySelector('[data-f=text]').value; q.usable = fs.querySelector('[data-f=usable]').checked; q.answer = fs.querySelector('[data-f=answer]').value;
+        q.answerSource = fs.querySelector('[data-f=answerSource]').value;
+        if (prevAns !== q.answer && q.answerSource === 'ai') q.answerSource = 'admin';
+        q.explanation = fs.querySelector('[data-f=explanation]').value;
+        q.images = fs.querySelector('[data-f=images]').value.split(',').map(x => x.trim()).filter(Boolean);
+        fs.querySelectorAll('[data-c]').forEach(inp => q.choices[+inp.dataset.c].text = inp.value);
+        if (q.answerSource !== 'ai') delete q.confidence;
+      });
+    }
+    drawQs();
+    const prev = () => { const box = d.querySelector('#e-prev'); box.innerHTML = imgsHTML(d.querySelector('#e-img').value.split('\n').map(x => x.trim()).filter(Boolean)); bindZoom(box); };
+    prev(); d.querySelector('#e-img').onchange = prev;
+    d.querySelector('#e-up').onchange = async e => {
+      const msg = d.querySelector('#e-upmsg'); const ta = d.querySelector('#e-img');
+      for (const f of e.target.files) {
+        msg.textContent = 'กำลังอัปโหลด ' + f.name + '…';
+        try { const src = await Store.uploadImage(f); ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + src; } catch (x) { toast('อัปโหลดไม่สำเร็จ: ' + x.message, 'bad'); }
+      }
+      msg.textContent = ''; prev();
+    };
+    d.querySelector('#e-addq').onclick = () => { collect(); s.questions.push({ id: Store.uid('q'), text: '', choices: KEYS.map(k => ({ key: k, text: '' })), answer: '', explanation: '' }); drawQs(); };
+    d.querySelector('[data-x]').onclick = closeModal;
+    d.querySelector('#e-save').onclick = () => { collect(); Store.saveStem(s); closeModal(); toast('บันทึกแล้ว', 'ok'); after && after(); };
+    const del = d.querySelector('#e-del'); if (del) del.onclick = async () => { if (await confirmBox('ลบ stem', 'ลบ stem นี้ออกจากคลัง?', 'ลบ', true)) { Store.removeStem(s.id); after && after(); } };
+  }
+
+  function adminDisputes($ad) {
+    const b = Store.bank();
+    const ds = Store.disputes().sort((x, y) => (x.status === 'open' ? 0 : 1) - (y.status === 'open' ? 0 : 1) || y.createdAt - x.createdAt);
+    $ad.innerHTML = `<section class="card"><h2>คำโต้แย้งเฉลย</h2>${ds.length ? ds.map(d => {
+      const r = b.byQ[d.qid]; if (!r) return '';
+      const { q, stem } = r;
+      return `<div class="disp ${d.status}"><div class="row"><b>${esc(Store.userName(d.user))}</b><span class="muted tiny">${fmtDate(d.createdAt)} · ${esc(stem.source)}</span><div class="grow"></div><span class="tag ${d.status === 'open' ? 'y' : d.status === 'accepted' ? 'g' : 'r'}">${{ open: 'รอพิจารณา', accepted: 'ยอมรับ', rejected: 'ไม่ยอมรับ' }[d.status]}</span></div>
+        <details><summary>ดูเคส</summary><div class="case">${nl(stem.case)}</div></details>
+        <div class="qtext">${nl(q.text)}</div>
+        <div class="choices ro">${q.choices.map(c => `<div class="choice ${c.key === q.answer ? 'key' : ''} ${c.key === d.proposed ? 'prop' : ''}"><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span>${c.key === d.proposed ? '<em>นักศึกษาเสนอ</em>' : ''}${c.key === q.answer ? '<em>เฉลยปัจจุบัน</em>' : ''}</div>`).join('')}</div>
+        <p><b>เหตุผล:</b> ${nl(d.reason)}</p>
+        ${d.status === 'open' ? `<div class="row wrapb"><input class="grow" placeholder="หมายเหตุถึงนักศึกษา" data-note="${d.id}">
+          <button class="btn green small" data-acc="${d.id}">ยอมรับ → เปลี่ยนเฉลยเป็น ${d.proposed.toUpperCase()}</button>
+          <button class="btn small" data-edit="${d.id}">แก้ไขข้อนี้</button><button class="btn danger small" data-rej="${d.id}">ไม่ยอมรับ</button></div>` : d.adminNote ? `<p class="muted">หมายเหตุ: ${esc(d.adminNote)}</p>` : ''}</div>`;
+    }).join('') : '<p class="muted">ยังไม่มีคำโต้แย้ง</p>'}</section>`;
+    const note = id => ($ad.querySelector(`[data-note="${id}"]`) || {}).value || '';
+    $ad.querySelectorAll('[data-acc]').forEach(bt => bt.onclick = () => {
+      const d = Store.disputes().find(x => x.id === bt.dataset.acc); const { stem, q } = Store.bank().byQ[d.qid];
+      const s = JSON.parse(JSON.stringify(stem)); const qq = s.questions.find(x => x.id === q.id);
+      qq.answer = d.proposed; qq.answerSource = 'admin'; delete qq.confidence;
+      qq.explanation = (qq.explanation ? qq.explanation + '\n\n' : '') + `[แก้เฉลยจากคำโต้แย้ง ${new Date().toLocaleDateString('th-TH')}] ${d.reason}`;
+      Store.saveStem(s); Store.updateDispute(d.id, { status: 'accepted', adminNote: note(d.id), resolvedAt: Date.now() });
+      toast('เปลี่ยนเฉลยแล้ว', 'ok'); viewAdmin(Store.current(), 'disputes');
+    });
+    $ad.querySelectorAll('[data-rej]').forEach(bt => bt.onclick = () => { Store.updateDispute(bt.dataset.rej, { status: 'rejected', adminNote: note(bt.dataset.rej), resolvedAt: Date.now() }); viewAdmin(Store.current(), 'disputes'); });
+    $ad.querySelectorAll('[data-edit]').forEach(bt => bt.onclick = () => { const d = Store.disputes().find(x => x.id === bt.dataset.edit); editStem(Store.bank().byQ[d.qid].stem, () => viewAdmin(Store.current(), 'disputes')); });
+  }
+
+  function adminUsers($ad, me) {
+    const us = Store.users().slice().sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || (b.createdAt || 0) - (a.createdAt || 0));
+    const st = { pending: '<span class="tag y">รออนุมัติ</span>', approved: '<span class="tag g">อนุมัติแล้ว</span>', rejected: '<span class="tag r">ไม่อนุมัติ/ระงับ</span>' };
+    const approved = us.filter(u => u.status === 'approved').length;
+    $ad.innerHTML = `<section class="card"><h2>ผู้ใช้ (${us.length}) <span class="muted tiny">อนุมัติแล้ว ${approved} คน</span></h2>
+      <p class="muted tiny">คนที่สมัครเข้ามาจะอยู่สถานะ "รออนุมัติ" และยังเปิดข้อสอบไม่ได้จนกว่าคุณจะกดอนุมัติ · กด "ระงับ" เพื่อตัดสิทธิ์คนที่อนุมัติไปแล้ว</p>
+      <table class="tbl"><thead><tr><th>ชื่อ</th><th>อีเมล</th><th>สมัครเมื่อ</th><th>สถานะ</th><th>บทบาท</th><th>ชุดสอบ</th><th></th></tr></thead><tbody>
+      ${us.map(u => `<tr class="${u.status === 'pending' ? 'actrow' : ''}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td class="tiny">${u.createdAt ? fmtDate(u.createdAt) : '-'}</td><td>${st[u.status] || esc(u.status)}</td>
+      <td><select data-role="${esc(u.uid)}" ${u.uid === me.uid ? 'disabled' : ''}><option ${u.role === 'student' ? 'selected' : ''} value="student">student</option><option ${u.role === 'admin' ? 'selected' : ''} value="admin">admin</option></select></td>
+      <td>${Store.myAttempts(u.uid).length}</td><td class="row end">
+        ${u.uid === me.uid ? '<span class="muted tiny">บัญชีของคุณ</span>' : `
+        ${u.status !== 'approved' ? `<button class="btn tiny green" data-st="${esc(u.uid)}|approved">อนุมัติ</button>` : ''}
+        ${u.status === 'pending' ? `<button class="btn tiny danger" data-st="${esc(u.uid)}|rejected">ไม่อนุมัติ</button>` : ''}
+        ${u.status === 'approved' ? `<button class="btn tiny danger" data-st="${esc(u.uid)}|rejected">ระงับ</button>` : ''}
+        <button class="btn tiny" data-reset="${esc(u.email)}">ส่งลิงก์ตั้งรหัสใหม่</button>`}</td></tr>`).join('')}
+      </tbody></table></section>`;
+    $ad.querySelectorAll('[data-role]').forEach(s => s.onchange = async () => {
+      if (s.value === 'admin' && !await confirmBox('ให้สิทธิ์ admin', 'admin แก้ไขข้อสอบ เฉลย และอนุมัติผู้ใช้ได้ทั้งหมด ยืนยัน?', 'ยืนยัน')) { s.value = 'student'; return; }
+      await Store.setRole(s.dataset.role, s.value); toast('อัปเดตแล้ว', 'ok'); adminUsers($ad, me);
+    });
+    $ad.querySelectorAll('[data-st]').forEach(bt => bt.onclick = async () => {
+      const [u, status] = bt.dataset.st.split('|'); bt.disabled = true;
+      await Store.setStatus(u, status); toast(status === 'approved' ? 'อนุมัติแล้ว' : 'อัปเดตแล้ว', 'ok'); viewAdmin(me, 'users');
+    });
+    $ad.querySelectorAll('[data-reset]').forEach(bt => bt.onclick = async () => { try { await Store.resetPassword(bt.dataset.reset); toast('ส่งอีเมลตั้งรหัสผ่านใหม่แล้ว', 'ok'); } catch (e) { toast(e.message, 'bad'); } });
+  }
+
+  function adminData($ad) {
+    const b = Store.bank();
+    const imgCount = new Set(b.stems.flatMap(s => (s.images || []).concat(...s.questions.map(q => q.images || [])))).size;
+    $ad.innerHTML = `<section class="card"><h2>คลังข้อสอบในฐานข้อมูล</h2>
+      <p>${b.stems.length} stem · ${b.stems.reduce((n, s) => n + s.questions.length, 0)} ข้อ · ${imgCount} รูป · ${Store.sets().length} ชุดข้อสอบ</p>
+      <p class="muted tiny">การแก้ไขข้อสอบ เฉลย และชุดข้อสอบ บันทึกลงฐานข้อมูลทันที นักศึกษาเห็นการเปลี่ยนแปลงเมื่อเข้าเว็บครั้งถัดไป</p>
+      <div class="row wrapb"><button class="btn" id="exb">ดาวน์โหลดสำรองคลังข้อสอบ (.json)</button><button class="btn" id="clc">ล้างแคชในเครื่องนี้</button></div></section>
+      <section class="card"><h2>นำเข้าคลังข้อสอบ</h2>
+      <p class="muted tiny">ใช้ครั้งแรกเพื่ออัปโหลดไฟล์ <code>nl2-seed.json</code> (ข้อสอบ + เฉลย + รูป + ชุดข้อสอบ) ขึ้นฐานข้อมูล หรือใช้กู้คืนจากไฟล์สำรอง · <b>ข้อสอบเดิมในฐานข้อมูลจะถูกแทนที่ทั้งหมด</b> (ประวัติสอบและผู้ใช้ไม่หาย)</p>
+      <div class="row wrapb"><button class="btn primary" id="imb">เลือกไฟล์และนำเข้า</button></div><pre class="log" id="ilog" hidden></pre></section>`;
+    document.getElementById('exb').onclick = () => download('nl2-bank-backup-' + new Date().toISOString().slice(0, 10) + '.json', Store.exportBank());
+    document.getElementById('clc').onclick = async () => { await Store.clearCache(); toast('ล้างแคชแล้ว จะโหลดใหม่ครั้งถัดไป', 'ok'); };
+    document.getElementById('imb').onclick = async () => {
+      const t = await pickFile(); if (!t) return;
+      let json; try { json = JSON.parse(t); if (!Array.isArray(json.stems)) throw 0; } catch (e) { return toast('ไฟล์ไม่ถูกต้อง', 'bad'); }
+      if (!await confirmBox('นำเข้าคลังข้อสอบ', `${json.stems.length} stem, ${Object.keys(json.images || {}).length} รูป, ${(json.sets || []).length} ชุด — แทนที่คลังเดิมทั้งหมด?`, 'นำเข้า', true)) return;
+      const log = document.getElementById('ilog'); log.hidden = false; log.textContent = '';
+      try { const r = await Store.importBank(json, m => { log.textContent += m + '\n'; log.scrollTop = 1e9; }); log.textContent += `เสร็จ: ${r.stems} stem, ${r.chunks} ส่วน, ${r.images} รูป\n`; toast('นำเข้าเรียบร้อย', 'ok'); }
+      catch (e) { log.textContent += 'ผิดพลาด: ' + e.message + '\n'; }
+    };
+  }
+
+  /* ---------------- router ---------------- */
+  let loaded = false;
+  function viewLoading(msg) { $app.innerHTML = header(Store.current()) + `<main class="center"><div class="card auth center-text"><div class="spinner"></div><p id="lmsg">${esc(msg || 'กำลังโหลด…')}</p></div></main>`; }
+  async function onAuth(user) {
+    loaded = false;
+    if (!user) return route();
+    if (user.status !== 'approved') return route();
+    viewLoading('กำลังโหลดข้อมูล…');
+    try { await Store.loadAll(m => { const el = document.getElementById('lmsg'); if (el) el.textContent = m; }); loaded = true; }
+    catch (e) { console.error(e); $app.innerHTML = header(user) + `<main class="center"><div class="card auth"><h2>โหลดข้อมูลไม่ได้</h2><p class="err">${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">ลองใหม่</button></div></main>`; bindHeader(); return; }
+    route();
+  }
+  async function route() {
+    stopTick(); closeModal(); if (window.__examCleanup) { window.__examCleanup(); window.__examCleanup = null; }
+    const user = Store.current();
+    const [, view, a1, a2] = (location.hash || '#/home').split('/');
+    if (!user) return viewLogin();
+    if (user.status !== 'approved') return viewWaiting(user);
+    if (!loaded) return viewLoading();
+    switch (view) {
+      case 'prep': return viewPrep(user, a1);
+      case 'exam': return viewExam(user, a1);
+      case 'partdone': return viewPartDone(user, a1);
+      case 'result': return viewResult(user, a1, a2);
+      case 'admin': return viewAdmin(user, a1 || 'sets');
+      default: return viewHome(user);
+    }
+  }
+  window.addEventListener('hashchange', route);
+  if (!Store.configured()) {
+    $app.innerHTML = header(null) + `<main class="center"><div class="card auth"><h2>ยังไม่ได้ตั้งค่า Firebase</h2><p>ใส่ค่า firebaseConfig ในไฟล์ <code>js/firebase-config.js</code> ตามคู่มือใน README</p></div></main>`;
+  } else {
+    let lastErr = 0;
+    Store.onError(e => { if (Date.now() - lastErr > 4000) { lastErr = Date.now(); toast(e && e.code === 'permission-denied' ? 'ไม่มีสิทธิ์บันทึกข้อมูลนี้' : 'บันทึกขึ้นเซิร์ฟเวอร์ไม่สำเร็จ — ตรวจสอบอินเทอร์เน็ต', 'bad'); } });
+    viewLoading('กำลังเชื่อมต่อ…');
+    Store.init(onAuth);
+  }
+})();
