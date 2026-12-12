@@ -87,7 +87,10 @@
         <label>รหัสผ่าน<input name="p" type="password" autocomplete="current-password" required></label>
         <button class="btn primary block">เข้าสู่ระบบ</button>
         <p class="tiny"><a href="#" id="forgot">ลืมรหัสผ่าน?</a></p></form>
-      <form id="f-up" hidden><label>อีเมล<input name="u" type="email" autocomplete="username" required></label><label>ชื่อ-นามสกุล<input name="n" required></label>
+      <form id="f-up" hidden>
+        <div class="notice">⚠️ กรุณากรอก <b>อีเมลที่ใช้งานได้จริง</b> เพื่อรับข้อมูลตอบกลับและลิงก์ตั้งรหัสผ่านใหม่ และกรอก <b>ชื่อ-นามสกุลจริงเป็นภาษาอังกฤษ</b> เพื่อให้ผู้ดูแลระบบตรวจสอบก่อนอนุมัติ</div>
+        <label>อีเมล (ใช้งานได้จริง)<input name="u" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+        <label>ชื่อ-นามสกุลจริง (ภาษาอังกฤษ)<input name="n" autocomplete="name" placeholder="เช่น Somchai Jaidee" required></label>
         <label>รหัสผ่าน (อย่างน้อย 6 ตัว)<input name="p" type="password" autocomplete="new-password" required></label>
         <button class="btn primary block">ส่งคำขอสมัคร</button>
         <p class="tiny muted">สมัครแล้วต้องรอผู้ดูแลระบบอนุมัติก่อนจึงจะเข้าทำข้อสอบได้</p></form>
@@ -96,7 +99,13 @@
     $app.querySelectorAll('.tab').forEach(t => t.onclick = () => { $app.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t)); fin.hidden = t.dataset.t !== 'in'; fup.hidden = t.dataset.t !== 'up'; err.textContent = ''; });
     const busy = (f, on) => f.querySelector('button').disabled = on;
     fin.onsubmit = async e => { e.preventDefault(); busy(fin, true); err.textContent = ''; try { await Store.login(fin.u.value, fin.p.value); } catch (x) { err.textContent = x.message; busy(fin, false); } };
-    fup.onsubmit = async e => { e.preventDefault(); busy(fup, true); err.textContent = ''; try { await Store.register(fup.u.value, fup.n.value, fup.p.value); onAuth(Store.current()); } catch (x) { err.textContent = x.message; busy(fup, false); } };
+    fup.onsubmit = async e => {
+      e.preventDefault(); err.textContent = '';
+      const nm = fup.n.value.trim().replace(/\s+/g, ' ');
+      if (!/^[A-Za-z][A-Za-z.'-]*( [A-Za-z][A-Za-z.'-]*)+$/.test(nm)) { err.textContent = 'กรุณากรอกชื่อและนามสกุลจริงเป็นภาษาอังกฤษ (ตัวอักษร A–Z) เว้นวรรคระหว่างชื่อกับนามสกุล'; fup.n.focus(); return; }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fup.u.value.trim())) { err.textContent = 'กรุณากรอกอีเมลที่ใช้งานได้จริง'; fup.u.focus(); return; }
+      fup.n.value = nm.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      busy(fup, true); try { await Store.register(fup.u.value, fup.n.value, fup.p.value); onAuth(Store.current()); } catch (x) { err.textContent = x.message; busy(fup, false); } };
     document.getElementById('forgot').onclick = async e => {
       e.preventDefault(); const em = fin.u.value.trim() || prompt('อีเมลที่ใช้สมัคร'); if (!em) return;
       try { await Store.resetPassword(em); toast('ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว', 'ok'); } catch (x) { err.textContent = x.message; }
@@ -127,13 +136,28 @@
     const keyed = b.stems.reduce((n, s) => n + s.questions.filter(q => q.answer).length, 0);
     const list = Store.myAttempts(user.username);
     const act = Store.activeSetId() ? Store.getSet(Store.activeSetId()) : null;
-    const actAttempt = act ? list.find(x => x.setId === act.id && x.parts.some(p => !p.submittedAt)) : null;
     const actStats = act ? Store.setStats(act) : null;
+    const actList = act ? list.filter(x => x.setId === act.id) : [];
+    const actProgress = actList.find(x => !isComplete(x));
+    const actDone = actList.filter(isComplete);
+    const last = actDone[0], lastSum = last && summary(last);
+    const best = actDone.length ? Math.max(...actDone.map(x => summary(x).pct)) : 0;
     $app.innerHTML = header(user) + `<main class="wrap">
       <section class="card hero">
         ${act ? `<div class="muted">ชุดข้อสอบที่เปิดสอบตอนนี้</div><h1>${esc(act.name)}</h1>
           <div class="facts left"><div><b>${act.parts.length}</b><span>Part</span></div><div><b>${actStats.q}</b><span>ข้อ</span></div><div><b>105</b><span>นาที / Part</span></div></div>
-          <div class="row wrapb">${actAttempt ? `<a class="btn primary big" href="#/prep/${actAttempt.id}">ทำต่อ (Part ${actAttempt.currentPart + 1})</a>` : `<button class="btn primary big" id="startset">เริ่มทำข้อสอบชุดนี้</button>`}</div>`
+          ${last ? `<div class="lastres">
+              <div class="lr-main"><div class="muted tiny">ผลสอบล่าสุด (ครั้งที่ ${attemptNo(last)} · ${fmtDate(last.parts[last.parts.length - 1].submittedAt || last.createdAt)})</div>
+                <div class="lr-score">${lastSum.c}<small>/${lastSum.k}</small> <span class="lr-pct">${lastSum.pct}%</span></div>
+                <div class="lr-parts">${lastSum.parts.map((p, i) => `<span>Part ${i + 1}: <b>${p ? p.correct + '/' + p.keyed : '-'}</b></span>`).join('')}</div></div>
+              <div class="lr-side tiny muted">ทำไปแล้ว ${actDone.length} ครั้ง${actDone.length > 1 ? `<br>คะแนนดีที่สุด ${best}%` : ''}</div>
+            </div>` : ''}
+          <div class="row wrapb">
+            ${actProgress ? `<a class="btn primary big" href="#/prep/${actProgress.id}">${actProgress.parts.some(p => p.startedAt) ? 'ทำต่อ' : 'เริ่ม'} Part ${actProgress.currentPart + 1}${actDone.length ? ` (ครั้งที่ ${attemptNo(actProgress)})` : ''}</a>`
+              : last ? `<button class="btn primary big" data-retake="${act.id}">สอบชุดนี้ใหม่อีกครั้ง</button>`
+              : `<button class="btn primary big" data-retake="${act.id}" data-first="1">เริ่มทำข้อสอบชุดนี้</button>`}
+            ${last ? `<a class="btn big" href="#/result/${last.id}">ดูคะแนนและเฉลย</a>` : ''}
+          </div>`
         : `<h2>ยังไม่มีชุดข้อสอบที่เปิดสอบ</h2><p class="muted">รอผู้ดูแลระบบเลือกชุดข้อสอบ</p>`}
       </section>
       ${user.role === 'admin' ? `<section class="card">
@@ -149,24 +173,13 @@
           <div class="span2 row end"><button class="btn">สร้างชุดสุ่ม</button></div>
         </form>
       </section>` : ''}
-      <section class="card"><h2>ชุดสอบของฉัน</h2>
-        ${list.length ? `<table class="tbl"><thead><tr><th>ชุดสอบ</th><th>สร้างเมื่อ</th><th>ความคืบหน้า</th><th>คะแนน</th><th></th></tr></thead><tbody>
-        ${list.map(a => {
-          const done = a.parts.filter(p => p.submittedAt).length;
-          const sc = a.parts.filter(p => p.submittedAt).map(Store.scorePart);
-          const c = sc.reduce((n, s) => n + s.correct, 0), k = sc.reduce((n, s) => n + s.keyed, 0);
-          return `<tr><td>${esc(a.title)}</td><td>${fmtDate(a.createdAt)}</td><td>${done}/${a.parts.length} Part</td>
-            <td>${done ? `${c}/${k}` : '-'}</td><td class="row end">
-            ${done < a.parts.length ? `<a class="btn small primary" href="#/prep/${a.id}">${a.parts[a.currentPart] && a.parts[a.currentPart].startedAt ? 'ทำต่อ' : 'เริ่ม Part ' + (a.currentPart + 1)}</a>` : ''}
-            ${done ? `<a class="btn small" href="#/result/${a.id}">ผลสอบ/เฉลย</a>` : ''}
-            <button class="btn small ghost" data-del="${a.id}">ลบ</button></td></tr>`;
-        }).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีชุดสอบ</p>'}
+      <section class="card"><h2>ประวัติการสอบของฉัน</h2>
+        ${list.length ? historyHTML(user, list) : '<p class="muted">ยังไม่เคยสอบ ผลสอบทุกครั้งจะถูกบันทึกไว้ในบัญชีนี้</p>'}
       </section>
       ${myDisputesHTML(user)}
     </main>`;
     bindHeader();
-    const ss = document.getElementById('startset');
-    if (ss) ss.onclick = () => { const a = Store.createAttempt(user.username, { setId: act.id, title: act.name }); go('#/prep/' + a.id); };
+    bindRetake(user);
     const f = document.getElementById('nf');
     if (f) f.onsubmit = e => {
       e.preventDefault();
@@ -177,7 +190,50 @@
       if (short) toast(`ข้อสอบในคลังไม่พอ บาง Part มีไม่ถึง 75 ข้อ`, 'bad');
       go('#/prep/' + a.id);
     };
-    $app.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบชุดสอบ', 'ต้องการลบชุดสอบนี้และคำตอบทั้งหมด?', 'ลบ', true)) { Store.deleteAttempt(bt.dataset.del); route(); } });
+    $app.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบประวัติการสอบ', 'ลบผลสอบครั้งนี้และคำตอบทั้งหมด?', 'ลบ', true)) { Store.deleteAttempt(bt.dataset.del); route(); } });
+  }
+  /* ---- exam history helpers ---- */
+  const isComplete = a => a.parts.length > 0 && a.parts.every(p => p.submittedAt);
+  function summary(a) {
+    const parts = a.parts.map(p => p.submittedAt ? Store.scorePart(p) : null);
+    const c = parts.reduce((n, p) => n + (p ? p.correct : 0), 0), k = parts.reduce((n, p) => n + (p ? p.keyed : 0), 0);
+    return { parts, c, k, pct: k ? Math.round(c / k * 100) : 0, done: parts.filter(Boolean).length };
+  }
+  function attemptNo(a) {
+    const same = Store.myAttempts(a.user).filter(x => (a.setId ? x.setId === a.setId : x.id === a.id)).sort((x, y) => x.createdAt - y.createdAt);
+    return same.findIndex(x => x.id === a.id) + 1;
+  }
+  function historyHTML(user, list) {
+    const groups = new Map();
+    list.forEach(a => { const k = a.setId || a.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); });
+    return [...groups.entries()].map(([k, arr]) => {
+      arr.sort((x, y) => y.createdAt - x.createdAt);
+      const st = arr[0].setId ? Store.getSet(arr[0].setId) : null;
+      const name = st ? st.name : arr[0].title;
+      const done = arr.filter(isComplete);
+      const best = done.length ? Math.max(...done.map(x => summary(x).pct)) : null;
+      const canRetake = st && !arr.some(x => !isComplete(x));
+      return `<div class="hist"><div class="row wrapb"><h3>${esc(name)}</h3>
+          ${best !== null ? `<span class="tag g">ดีที่สุด ${best}%</span>` : ''}<span class="muted tiny">${arr.length} ครั้ง</span><div class="grow"></div>
+          ${canRetake ? `<button class="btn small" data-retake="${st.id}">สอบชุดนี้ใหม่อีกครั้ง</button>` : ''}</div>
+        <table class="tbl"><thead><tr><th>ครั้งที่</th><th>วันที่</th><th>สถานะ</th>${arr[0].parts.map((_, i) => `<th>Part ${i + 1}</th>`).join('')}<th>รวม</th><th></th></tr></thead><tbody>
+        ${arr.map(a => { const sm = summary(a); const complete = isComplete(a);
+          return `<tr><td>${a.setId ? attemptNo(a) : 1}</td><td class="tiny">${fmtDate(a.createdAt)}</td>
+            <td>${complete ? '<span class="tag g">สอบครบแล้ว</span>' : `<span class="tag y">ทำแล้ว ${sm.done}/${a.parts.length} Part</span>`}</td>
+            ${a.parts.map((p, i) => `<td>${sm.parts[i] ? `${sm.parts[i].correct}/${sm.parts[i].keyed}` : '<span class="muted">-</span>'}</td>`).join('')}
+            <td><b>${sm.done ? sm.pct + '%' : '-'}</b></td><td class="row end">
+            ${!complete ? `<a class="btn small primary" href="#/prep/${a.id}">${a.parts[a.currentPart] && a.parts[a.currentPart].startedAt ? 'ทำต่อ' : 'เริ่ม Part ' + (a.currentPart + 1)}</a>` : ''}
+            ${sm.done ? `<a class="btn small" href="#/result/${a.id}">ดูเฉลย</a>` : ''}
+            ${user.role === 'admin' ? `<button class="btn small ghost" data-del="${a.id}">ลบ</button>` : ''}</td></tr>`; }).join('')}
+        </tbody></table></div>`;
+    }).join('');
+  }
+  function bindRetake(user) {
+    $app.querySelectorAll('[data-retake]').forEach(bt => bt.onclick = async () => {
+      const st = Store.getSet(bt.dataset.retake); if (!st) return toast('ไม่พบชุดข้อสอบนี้แล้ว', 'bad');
+      if (!bt.dataset.first && !await confirmBox('สอบชุดนี้ใหม่อีกครั้ง', `เริ่มทำ "${esc(st.name)}" ใหม่ตั้งแต่ Part 1 <br><span class="muted">ผลสอบครั้งก่อนยังเก็บไว้ในประวัติ ดูย้อนหลังได้ตลอด</span>`, 'เริ่มสอบใหม่')) return;
+      const a = Store.createAttempt(user.username, { setId: st.id, title: st.name }); go('#/prep/' + a.id);
+    });
   }
   function myDisputesHTML(user) {
     const ds = Store.disputes().filter(d => d.user === user.username).sort((a, b) => b.createdAt - a.createdAt);
@@ -371,7 +427,9 @@
     const p = a.parts[pi], qs = Store.partQuestions(p);
     let filter = 'all';
     $app.innerHTML = header(user) + `<main class="wrap">
-      <section class="card"><h2>ผลสอบ: ${esc(a.title)}</h2>
+      <section class="card"><div class="row wrapb"><h2>ผลสอบ: ${esc(a.title)}${a.setId ? ` <span class="muted tiny">ครั้งที่ ${attemptNo(a)} · ${fmtDate(a.createdAt)}</span>` : ''}</h2><div class="grow"></div>
+        ${a.user === user.username && a.setId && Store.getSet(a.setId) && isComplete(a) && !Store.myAttempts(user.username).some(x => x.setId === a.setId && !isComplete(x)) ? `<button class="btn small" data-retake="${a.setId}">สอบชุดนี้ใหม่อีกครั้ง</button>` : ''}
+        <a class="btn small ghost" href="#/home">กลับหน้าหลัก</a></div>
         <div class="scores">${sc.map(s => `<a class="scorebox ${s.i === pi ? 'on' : ''}" href="#/result/${a.id}/${s.i}"><div>Part ${s.i + 1}</div><b>${s.correct}<small>/${s.keyed}</small></b><div class="muted tiny">${s.keyed ? Math.round(s.correct / s.keyed * 100) : 0}%</div></a>`).join('')}
         <div class="scorebox total"><div>รวม</div><b>${C}<small>/${K}</small></b><div class="muted tiny">${K ? Math.round(C / K * 100) : 0}%</div></div></div>
         <p class="tiny muted">เฉลยส่วนใหญ่สร้างโดย AI และกำลังรอตรวจทาน หากเห็นว่าเฉลยผิดกด "โต้แย้งเฉลย" ได้ในแต่ละข้อ</p>
@@ -409,6 +467,7 @@
       $rv.querySelectorAll('[data-disp]').forEach(b => b.onclick = () => disputeDialog(user, a, b.dataset.disp));
     }
     document.getElementById('flt').onchange = e => { filter = e.target.value; render(); };
+    bindRetake(user);
     render();
   }
   function disputeDialog(user, a, qid) {
