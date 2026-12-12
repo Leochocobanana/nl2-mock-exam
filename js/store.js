@@ -231,6 +231,28 @@ const Store = (() => {
     return { stems: list.length, chunks: chunks.length, images: imgs.length };
   }
 
+  // Add stems (and sets) from a file without touching the existing bank. Stems with an existing id are replaced.
+  async function appendBank(json, progress = () => {}) {
+    const touched = new Set(); let added = 0, replaced = 0;
+    for (const st of (json.stems || [])) {
+      const i = stems.findIndex(x => x.id === st.id);
+      if (i >= 0) { stems[i] = st; replaced++; } else { stems.push(st); added++; }
+      chunkOf[st.id] = chunkFor(st); touched.add(chunkOf[st.id]);
+    }
+    let k = 0;
+    for (const c of touched) { progress(`บันทึกคลังข้อสอบ ${++k}/${touched.size}`); await writeChunk(c); }
+    const imgs = Object.entries(json.images || {});
+    for (let i = 0; i < imgs.length; i += 40) {
+      const batch = db.batch(); imgs.slice(i, i + 40).forEach(([src, data]) => batch.set(db.collection('images').doc(imgDocId(src)), { data })); await batch.commit();
+    }
+    const newSets = (json.sets || []).filter(x => !config.sets.some(y => y.id === x.id));
+    config.sets = config.sets.concat(newSets);
+    if (json.activateSet) config.activeSet = json.activateSet;
+    await bumpVersion({ setsJson: JSON.stringify(config.sets), activeSet: config.activeSet });
+    bankCache = null;
+    return { added, replaced, sets: newSets.length, images: imgs.length };
+  }
+
   const usableQs = s => s.questions.filter(q => q.usable !== false && q.choices && q.choices.length >= 2);
 
   /* ---------- exam sets (fixed 300-question papers chosen by admin) ---------- */
@@ -359,7 +381,7 @@ const Store = (() => {
   return {
     configured, init, onError, register, createMissingProfile, login, resetPassword, refreshProfile, current, logout, loadAll,
     users, userName, setRole, setStatus, deleteUser,
-    bank, saveStem, removeStem, exportBank, importBank, imageURL, hydrateImages, uploadImage, clearCache: idb.clear,
+    bank, saveStem, removeStem, exportBank, importBank, appendBank, imageURL, hydrateImages, uploadImage, clearCache: idb.clear,
     sets, saveSets, activeSetId, setActive, getSet, setStats, generateSet, updateSet, deleteSet, replaceStemInSet, usableQs,
     buildExam, partQuestions, attempts, myAttempts, createAttempt, getAttempt, saveAttempt, flush, deleteAttempt, scorePart,
     disputes, addDispute, updateDispute, settings, saveSettings, uid, QPP, MINUTES

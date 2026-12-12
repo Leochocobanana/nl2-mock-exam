@@ -489,7 +489,7 @@
       const list = filtered(); const pages = Math.ceil(list.length / PER) || 1; st.page = Math.min(st.page, pages - 1);
       document.getElementById('acount').textContent = `${list.length} stem`;
       document.getElementById('alist').innerHTML = list.slice(st.page * PER, st.page * PER + PER).map(s => `<div class="arow" data-id="${s.id}">
-        <div class="asrc">${esc(s.source)}${s.stemNo ? ' · stem ' + s.stemNo : ''}<br>${esc(s.subject || '')}${s.generated ? ' <span class="tag">AI</span>' : ''}</div>
+        <div class="asrc">${esc(s.source)}${s.stemNo ? ' · stem ' + s.stemNo : ''}<br>${esc(s.subject || '')}${s.generated ? ` <span class="tag">AI${s.genType ? ' · ' + esc(s.genType) : ''}</span>` : ''}</div>
         <div class="acase">${esc(s.case.slice(0, 180))}${s.case.length > 180 ? '…' : ''}</div>
         <div class="akeys">${s.questions.map(q => `<span class="k ${!q.answer ? 'none' : q.answerSource === 'admin' || q.answerSource === 'pdf' ? 'ok' : q.confidence === 'low' ? 'low' : 'ai'}" title="${esc(q.text)}">${(q.answer || '?').toUpperCase()}</span>`).join('')}</div></div>`).join('') || '<p class="muted">ไม่พบ</p>';
       document.getElementById('alist').querySelectorAll('.arow').forEach(r => r.onclick = () => editStem(b.byStem[r.dataset.id], render));
@@ -621,11 +621,23 @@
       <p>${b.stems.length} stem · ${b.stems.reduce((n, s) => n + s.questions.length, 0)} ข้อ · ${imgCount} รูป · ${Store.sets().length} ชุดข้อสอบ</p>
       <p class="muted tiny">การแก้ไขข้อสอบ เฉลย และชุดข้อสอบ บันทึกลงฐานข้อมูลทันที นักศึกษาเห็นการเปลี่ยนแปลงเมื่อเข้าเว็บครั้งถัดไป</p>
       <div class="row wrapb"><button class="btn" id="exb">ดาวน์โหลดสำรองคลังข้อสอบ (.json)</button><button class="btn" id="clc">ล้างแคชในเครื่องนี้</button></div></section>
-      <section class="card"><h2>นำเข้าคลังข้อสอบ</h2>
+      <section class="card"><h2>เพิ่มข้อสอบชุดใหม่ (ไม่ลบของเดิม)</h2>
+      <p class="muted tiny">ใช้กับไฟล์ข้อสอบเพิ่มเติม เช่น <code>nl2-special-set-1.json</code> ที่ AI สร้างให้ ข้อสอบจะถูกเพิ่มเข้าคลัง และชุดข้อสอบในไฟล์จะไปอยู่ในแท็บ "ชุดข้อสอบ" ข้อสอบและการแก้ไขเดิมยังอยู่ครบ</p>
+      <div class="row wrapb"><button class="btn primary" id="apb">เลือกไฟล์และเพิ่มข้อสอบ</button></div><pre class="log" id="alog" hidden></pre></section>
+      <section class="card"><h2>นำเข้าคลังข้อสอบ (แทนที่ทั้งหมด)</h2>
       <p class="muted tiny">ใช้ครั้งแรกเพื่ออัปโหลดไฟล์ <code>nl2-seed.json</code> (ข้อสอบ + เฉลย + รูป + ชุดข้อสอบ) ขึ้นฐานข้อมูล หรือใช้กู้คืนจากไฟล์สำรอง · <b>ข้อสอบเดิมในฐานข้อมูลจะถูกแทนที่ทั้งหมด</b> (ประวัติสอบและผู้ใช้ไม่หาย)</p>
       <div class="row wrapb"><button class="btn primary" id="imb">เลือกไฟล์และนำเข้า</button></div><pre class="log" id="ilog" hidden></pre></section>`;
     document.getElementById('exb').onclick = () => download('nl2-bank-backup-' + new Date().toISOString().slice(0, 10) + '.json', Store.exportBank());
     document.getElementById('clc').onclick = async () => { await Store.clearCache(); toast('ล้างแคชแล้ว จะโหลดใหม่ครั้งถัดไป', 'ok'); };
+    document.getElementById('apb').onclick = async () => {
+      const t = await pickFile(); if (!t) return;
+      let json; try { json = JSON.parse(t); if (!Array.isArray(json.stems)) throw 0; } catch (e) { return toast('ไฟล์ไม่ถูกต้อง', 'bad'); }
+      const nq = json.stems.reduce((n, s) => n + s.questions.length, 0);
+      if (!await confirmBox('เพิ่มข้อสอบ', `${json.stems.length} stem (${nq} ข้อ)${(json.sets || []).length ? `, ชุดข้อสอบใหม่ ${json.sets.length} ชุด: ${json.sets.map(x => esc(x.name)).join(', ')}` : ''} — เพิ่มเข้าคลังโดยไม่ลบของเดิม?`, 'เพิ่ม')) return;
+      const log = document.getElementById('alog'); log.hidden = false; log.textContent = '';
+      try { const r = await Store.appendBank(json, m => { log.textContent += m + '\n'; }); log.textContent += `เสร็จ: เพิ่ม ${r.added} stem, แทนที่ ${r.replaced}, ชุดใหม่ ${r.sets} ชุด\n`; toast('เพิ่มข้อสอบเรียบร้อย', 'ok'); }
+      catch (e) { log.textContent += 'ผิดพลาด: ' + e.message + '\n'; }
+    };
     document.getElementById('imb').onclick = async () => {
       const t = await pickFile(); if (!t) return;
       let json; try { json = JSON.parse(t); if (!Array.isArray(json.stems)) throw 0; } catch (e) { return toast('ไฟล์ไม่ถูกต้อง', 'bad'); }
