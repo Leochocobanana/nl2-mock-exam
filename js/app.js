@@ -532,7 +532,7 @@
     $ad.innerHTML = `<section class="card"><div class="row wrapb">
       <input id="aq" placeholder="ค้นหาข้อความ หรือรหัส stem เช่น G3-S01..." value="${esc(st.q)}" class="grow">
       <select id="asrc"><option value="">ทุกแหล่ง</option>${sources.map(s => `<option ${s === st.src ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
-      <select id="af"><option value="">ทั้งหมด</option><option value="nokey" ${st.f === 'nokey' ? 'selected' : ''}>ยังไม่มีเฉลย</option><option value="low" ${st.f === 'low' ? 'selected' : ''}>AI มั่นใจต่ำ</option><option value="ai" ${st.f === 'ai' ? 'selected' : ''}>เฉลย AI ยังไม่ตรวจ</option><option value="checked" ${st.f === 'checked' ? 'selected' : ''}>ตรวจแล้ว</option><option value="n3" ${st.f === 'n3' ? 'selected' : ''}>stem ที่ไม่ใช่ 3 ข้อ</option><option value="gen" ${st.f === 'gen' ? 'selected' : ''}>สร้างโดย AI</option><option value="unusable" ${st.f === 'unusable' ? 'selected' : ''}>มีข้อที่ไม่ใช้ในข้อสอบ</option></select>
+      <select id="af"><option value="">ทั้งหมด</option><option value="nokey" ${st.f === 'nokey' ? 'selected' : ''}>ยังไม่มีเฉลย</option><option value="low" ${st.f === 'low' ? 'selected' : ''}>AI มั่นใจต่ำ</option><option value="ai" ${st.f === 'ai' ? 'selected' : ''}>เฉลย AI ยังไม่ตรวจ</option><option value="checked" ${st.f === 'checked' ? 'selected' : ''}>ตรวจแล้ว</option><option value="n3" ${st.f === 'n3' ? 'selected' : ''}>stem ที่ไม่ใช่ 3 ข้อ</option><option value="gen" ${st.f === 'gen' ? 'selected' : ''}>สร้างโดย AI</option><option value="unusable" ${st.f === 'unusable' ? 'selected' : ''}>มีข้อที่ไม่ใช้ในข้อสอบ</option><option value="needimg" ${st.f === 'needimg' ? 'selected' : ''}>ควรใส่รูป (ยังไม่มีรูป)</option></select>
       <select id="asub"><option value="">ทุกสาขา</option>${[...new Set(b.stems.map(s => s.subject || 'Other'))].sort().map(x => `<option ${x === st.sub ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
       <button class="btn primary" id="addstem">+ เพิ่ม stem</button></div>
       <p class="tiny muted" id="acount"></p><div id="alist"></div><div class="row center" id="apager"></div></section>`;
@@ -541,7 +541,7 @@
       const q = st.q.trim().toLowerCase();
       return b.stems.filter(s => (!st.src || s.source === st.src) && (!st.sub || (s.subject || 'Other') === st.sub)
         && (!q || (s.id + ' ' + s.case + ' ' + s.questions.map(x => x.text + ' ' + x.choices.map(c => c.text).join(' ')).join(' ')).toLowerCase().includes(q))
-        && (!st.f || (st.f === 'nokey' ? s.questions.some(x => !x.answer) : st.f === 'low' ? s.questions.some(x => x.confidence === 'low') : st.f === 'ai' ? s.questions.some(x => x.answerSource === 'ai') : st.f === 'checked' ? s.questions.every(x => x.answerSource === 'admin' || x.answerSource === 'pdf') : st.f === 'n3' ? s.questions.length !== 3 : st.f === 'gen' ? s.generated : st.f === 'unusable' ? s.questions.some(x => x.usable === false) : true)));
+        && (!st.f || (st.f === 'nokey' ? s.questions.some(x => !x.answer) : st.f === 'low' ? s.questions.some(x => x.confidence === 'low') : st.f === 'ai' ? s.questions.some(x => x.answerSource === 'ai') : st.f === 'checked' ? s.questions.every(x => x.answerSource === 'admin' || x.answerSource === 'pdf') : st.f === 'n3' ? s.questions.length !== 3 : st.f === 'gen' ? s.generated : st.f === 'unusable' ? s.questions.some(x => x.usable === false) : st.f === 'needimg' ? (s.imageNeeded && !(s.images || []).length) : true)));
     }
     function render() {
       sessionStorage.setItem('nl2_adm_filter', JSON.stringify(st));
@@ -567,6 +567,7 @@
     const s = JSON.parse(JSON.stringify(stem));
     const d = modal(`<h3>${isNew ? 'เพิ่ม' : 'แก้ไข'} stem <span class="muted tiny">${esc(s.id)}</span></h3>
       <div class="grid2"><label>แหล่งที่มา<input id="e-src" value="${esc(s.source)}"></label><label>วิชา/หัวข้อ<input id="e-sub" value="${esc(s.subject || '')}"></label></div>
+      ${s.imageNeeded ? `<div class="notice">🖼️ <b>รูปที่ควรใส่:</b> ${esc(s.imageNeeded)}</div>` : ''}
       <label>ข้อมูลเคส (stem)<textarea id="e-case" rows="5">${esc(s.case)}</textarea></label>
       <label>รูปประกอบ stem (บรรทัดละ 1 รูป: img/… ในฐานข้อมูล หรือ URL)<textarea id="e-img" rows="2">${esc((s.images || []).join('\n'))}</textarea></label>
       <div class="row"><label class="btn small">อัปโหลดรูปใหม่<input type="file" accept="image/*" id="e-up" hidden multiple></label><span class="tiny muted" id="e-upmsg"></span></div>
