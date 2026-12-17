@@ -192,6 +192,26 @@
     };
     $app.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบประวัติการสอบ', 'ลบผลสอบครั้งนี้และคำตอบทั้งหมด?', 'ลบ', true)) { Store.deleteAttempt(bt.dataset.del); route(); } });
   }
+  /* ---- TOS labels & per-subject breakdown ---- */
+  const SUBJ_TH = { 'Oral Medicine/Diagnosis': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Oral Medicine/Pathology': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Occlusion/TMD': 'บดเคี้ยว/ปวดใบหน้า', 'Oral Surgery': 'ศัลยศาสตร์ช่องปาก', 'Periodontics': 'ปริทันตวิทยา', 'Operative/Restorative': 'ทันตกรรมบูรณะ/หัตถการ', 'Endodontics': 'เอ็นโดดอนต์', 'Prosthodontics': 'ทันตกรรมประดิษฐ์', 'Orthodontics': 'ทันตกรรมจัดฟัน', 'Pediatric Dentistry': 'ทันตกรรมสำหรับเด็ก', 'Community/Public Health': 'ทันตกรรมชุมชน', 'Pharmacology/Medically compromised': 'ผู้ป่วยมีโรคประจำตัว/ยา', 'Oral Radiology': 'รังสีวิทยา', 'Dental Materials': 'ทันตวัสดุ', 'Other': 'อื่นๆ' };
+  const TASK_TH = { HP: 'Health promotion', MECH: 'Mechanism of diseases', DX: 'Data gathering & Dx', PM: 'Pt management & Tx', PROC: 'Procedures', CONCEPT: 'Concepts', SOCIAL: 'Social determinants', COMMDX: 'Community diagnosis', PLAN: 'Planning/Evaluation' };
+  const LEVEL_TH = { R: 'R (จำ/เข้าใจ)', A: 'A (นำไปใช้)', P: 'P (แก้ปัญหา)' };
+  function breakdownHTML(parts) {
+    const by = {}, byT = {};
+    parts.forEach(p => Store.partQuestions(p).forEach(({ q, stem }) => {
+      if (!q.answer) return;
+      const ok = (p.answers[q.id] || {}).choice === q.answer;
+      const k = q.subject || stem.subject || 'Other'; (by[k] = by[k] || [0, 0])[1]++; if (ok) by[k][0]++;
+      if (q.task) { const t = q.task; (byT[t] = byT[t] || [0, 0])[1]++; if (ok) byT[t][0]++; }
+    }));
+    const rows = o => Object.entries(o).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([k, [c, n]]) => {
+      const pct = Math.round(c / n * 100);
+      return `<div class="bd-row"><span class="bd-name">${esc(SUBJ_TH[k] || TASK_TH[k] || k)}</span><span class="bd-bar"><i style="width:${pct}%" class="${pct < 50 ? 'lo' : pct < 70 ? 'mid' : 'hi'}"></i></span><span class="bd-n">${c}/${n} · ${pct}%</span></div>`;
+    }).join('');
+    if (!Object.keys(by).length) return '';
+    return `<section class="card"><h2>วิเคราะห์ผลรายสาขา</h2><p class="tiny muted">เรียงจากสาขาที่ได้คะแนนน้อยที่สุด ควรทบทวนสาขาด้านบนก่อน</p>${rows(by)}
+      ${Object.keys(byT).length ? `<h3>ตาม Professional task (TOS)</h3>${rows(byT)}` : ''}</section>`;
+  }
   /* ---- exam history helpers ---- */
   const isComplete = a => a.parts.length > 0 && a.parts.every(p => p.submittedAt);
   function summary(a) {
@@ -434,6 +454,7 @@
         <div class="scorebox total"><div>รวม</div><b>${C}<small>/${K}</small></b><div class="muted tiny">${K ? Math.round(C / K * 100) : 0}%</div></div></div>
         <p class="tiny muted">เฉลยส่วนใหญ่สร้างโดย AI และกำลังรอตรวจทาน หากเห็นว่าเฉลยผิดกด "โต้แย้งเฉลย" ได้ในแต่ละข้อ</p>
       </section>
+      ${breakdownHTML(done.map(x => x.p))}
       <section class="card"><div class="row"><h2>เฉลย Part ${pi + 1}</h2><div class="grow"></div>
         <select id="flt"><option value="all">ทุกข้อ</option><option value="wrong">ตอบผิด/ไม่ได้ตอบ</option><option value="right">ตอบถูก</option><option value="flag">ปักธง</option></select></div>
         <div id="rv"></div></section></main>`;
@@ -459,7 +480,9 @@
           <div class="qtext">${nl(x.q.text)}</div>${imgsHTML(x.q.images)}
           <div class="choices ro">${x.q.choices.map(c => `<div class="choice ${c.key === x.q.answer ? 'key' : ''} ${c.key === ans && c.key !== x.q.answer ? 'mine' : ''}"><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span>${c.key === ans ? '<em>คำตอบของคุณ</em>' : ''}</div>`).join('')}</div>
           <details class="expl" ${filter !== 'all' ? 'open' : ''}><summary>คำอธิบาย ${srcLabel ? `<span class="tag">${srcLabel}</span>` : ''} ${x.q.confidence && x.q.answerSource === 'ai' ? `<span class="tag ${x.q.confidence === 'low' ? 'r' : x.q.confidence === 'medium' ? 'y' : 'g'}">ความมั่นใจ ${x.q.confidence}</span>` : ''}</summary>
-            <div>${x.q.explanation ? nl(x.q.explanation) : '<span class="muted">ยังไม่มีคำอธิบาย</span>'}</div></details></div>`;
+            <div>${x.q.explanation ? nl(x.q.explanation) : '<span class="muted">ยังไม่มีคำอธิบาย</span>'}</div>
+            ${x.q.reference ? `<div class="ref">📚 อ้างอิง: ${esc(x.q.reference)}</div>` : ''}
+            ${x.q.task ? `<div class="tostag">TOS: ${esc(SUBJ_TH[x.q.subject] || x.q.subject || '')} · ${esc(TASK_TH[x.q.task] || x.q.task)} · ระดับ ${esc(LEVEL_TH[x.q.level] || x.q.level || '')}${x.q.tosTopic ? ' · ' + esc(x.q.tosTopic) : ''}</div>` : ''}</details></div>`;
       });
       if (lastStem) html += '</div>';
       $rv.innerHTML = html || '<p class="muted">ไม่มีข้อที่ตรงกับตัวกรอง</p>';
@@ -584,6 +607,7 @@
         <div class="grid2"><label>เฉลย<select data-f="answer"><option value="">— ยังไม่มี —</option>${q.choices.map(c => `<option ${q.answer === c.key ? 'selected' : ''}>${c.key}</option>`).join('')}</select></label>
         <label>สถานะเฉลย<select data-f="answerSource"><option value="ai" ${q.answerSource === 'ai' ? 'selected' : ''}>AI (ยังไม่ตรวจ)</option><option value="admin" ${q.answerSource === 'admin' || !q.answerSource ? 'selected' : ''}>ตรวจแล้วโดย admin</option><option value="pdf" ${q.answerSource === 'pdf' ? 'selected' : ''}>จากไฟล์ต้นฉบับ</option></select></label></div>
         <textarea data-f="explanation" rows="3" placeholder="คำอธิบาย">${esc(q.explanation || '')}</textarea>
+        <input data-f="reference" placeholder="อ้างอิง (เช่น IADT guidelines 2020)" value="${esc(q.reference || '')}">
         <input data-f="images" placeholder="รูปของคำถาม (คั่นด้วย ,)" value="${esc((q.images || []).join(','))}"></fieldset>`).join('');
       $qs.querySelectorAll('[data-rmq]').forEach(bt => bt.onclick = e => { e.preventDefault(); collect(); s.questions.splice(+bt.dataset.rmq, 1); drawQs(); });
     }
@@ -596,7 +620,7 @@
         q.text = fs.querySelector('[data-f=text]').value; q.usable = fs.querySelector('[data-f=usable]').checked; q.answer = fs.querySelector('[data-f=answer]').value;
         q.answerSource = fs.querySelector('[data-f=answerSource]').value;
         if (prevAns !== q.answer && q.answerSource === 'ai') q.answerSource = 'admin';
-        q.explanation = fs.querySelector('[data-f=explanation]').value;
+        q.explanation = fs.querySelector('[data-f=explanation]').value; q.reference = fs.querySelector('[data-f=reference]').value.trim(); if (!q.reference) delete q.reference;
         q.images = fs.querySelector('[data-f=images]').value.split(',').map(x => x.trim()).filter(Boolean);
         fs.querySelectorAll('[data-c]').forEach(inp => q.choices[+inp.dataset.c].text = inp.value);
         if (q.answerSource !== 'ai') delete q.confidence;
