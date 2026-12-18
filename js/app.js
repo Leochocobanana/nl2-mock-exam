@@ -222,7 +222,7 @@
     const fmtT = ms => { ms = Math.max(0, ms); const m = Math.floor(ms / 60000); return `${Math.floor(m / 60) ? Math.floor(m / 60) + ' ชม. ' : ''}${m % 60} นาที`; };
     const pct = (c, n) => n ? Math.round(c / n * 100) : 0;
     const cls = v => v < 50 ? 'r' : v < 70 ? 'y' : 'g';
-    let fUser = sessionStorage.getItem('nl2_prog_user') || '', fSet = sessionStorage.getItem('nl2_prog_set') || Store.activeSetId() || '';
+    let fUser = sessionStorage.getItem('nl2_prog_user') || '', fSet = sessionStorage.getItem('nl2_prog_set') || '';
     function setName(a) { const st = a.setId && Store.getSet(a.setId); return st ? st.name : (a.title || 'ชุดสุ่ม'); }
     function partState(p) {
       if (p.submittedAt) return 'done';
@@ -240,21 +240,33 @@
       const list = all.filter(a => (!fUser || a.user === fUser) && (!fSet || a.setId === fSet || (fSet === '_rand' && !a.setId)));
       // per-subject comparison (latest complete attempt of each student in chosen set)
       let cmp = '';
-      if (fSet && fSet !== '_rand') {
+      const cmpSet = fSet && fSet !== '_rand' ? fSet : Store.activeSetId();
+      if (cmpSet) {
         const latest = {};
-        all.filter(a => a.setId === fSet && isComplete(a)).forEach(a => { if (!latest[a.user]) latest[a.user] = a; });
+        all.filter(a => a.setId === cmpSet && isComplete(a)).forEach(a => { if (!latest[a.user]) latest[a.user] = a; });
         const rows = Object.values(latest);
         if (rows.length) {
           const st = rows.map(a => ({ a, s: subjStats(a.parts), sum: summary(a) }));
           const subs = [...new Set(st.flatMap(x => Object.keys(x.s.by)))].sort((x, y) => subjName(x).localeCompare(subjName(y), 'th'));
-          cmp = `<section class="card"><h2>เปรียบเทียบรายวิชา (ผลสอบครบชุดล่าสุดของแต่ละคน)</h2><div class="tblwrap"><table class="tbl cmp"><thead><tr><th>นักศึกษา</th><th>รวม</th>${subs.map(k => `<th>${esc(subjName(k))}</th>`).join('')}</tr></thead><tbody>
+          cmp = `<section class="card"><h2>เปรียบเทียบรายวิชา: ${esc((Store.getSet(cmpSet) || {}).name || '')}</h2><p class="tiny muted">ใช้ผลสอบครบชุดล่าสุดของแต่ละคน</p><div class="tblwrap"><table class="tbl cmp"><thead><tr><th>นักศึกษา</th><th>รวม</th>${subs.map(k => `<th>${esc(subjName(k))}</th>`).join('')}</tr></thead><tbody>
             ${st.map(x => `<tr><td>${esc(uName(x.a.user))}</td><td><b>${x.sum.c}/${x.sum.k}</b><br><span class="tag ${cls(x.sum.pct)}">${x.sum.pct}%</span></td>${subs.map(k => { const v = x.s.by[k]; return v ? `<td>${v[0]}/${v[1]}<br><span class="tag ${cls(pct(v[0], v[1]))}">${pct(v[0], v[1])}%</span></td>` : '<td class="muted">-</td>'; }).join('')}</tr>`).join('')}
             <tr class="avg"><td>เฉลี่ย</td><td>${pct(st.reduce((n, x) => n + x.sum.c, 0), st.reduce((n, x) => n + x.sum.k, 0))}%</td>${subs.map(k => { let c = 0, n = 0; st.forEach(x => { const v = x.s.by[k]; if (v) { c += v[0]; n += v[1]; } }); return `<td>${pct(c, n)}%</td>`; }).join('')}</tr>
           </tbody></table></div></section>`;
         }
       }
-      $ad.innerHTML = `<section class="card"><div class="row wrapb"><h2>กำลังทำข้อสอบอยู่ตอนนี้ (${live.length})</h2><div class="grow"></div>
-          <span class="muted tiny" id="rtime">อัปเดต ${new Date().toLocaleTimeString('th-TH')}</span><button class="btn small" id="rl">↻ รีเฟรช</button></div>
+      const studs = users.filter(u => u.role !== 'admin');
+      const ov = studs.map(u => {
+        const mine = all.filter(a => a.user === u.uid), cur = mine[0];
+        if (!cur) return `<tr><td>${esc(u.name || u.email)}</td><td class="muted" colspan="4">ยังไม่เคยเริ่มสอบ</td><td></td></tr>`;
+        const sm = summary(cur), done = isComplete(cur), li = cur.parts.findIndex(p => partState(p) === 'live');
+        const st = done ? `<span class="tag g">ครบชุด</span>` : li >= 0 ? `<span class="tag y">กำลังทำ Part ${li + 1}</span>` : `<span class="tag">ทำแล้ว ${sm.done}/${cur.parts.length} Part</span>`;
+        return `<tr><td>${esc(u.name || u.email)}</td><td>${esc(setName(cur))}</td><td>${st}</td><td>${sm.done ? `${sm.c}/${sm.k} (${sm.pct}%)` : '-'}</td><td>${mine.length}</td><td><button class="btn tiny" data-pu="${u.uid}">ดูรายละเอียด</button></td></tr>`;
+      }).join('');
+      $ad.innerHTML = `<section class="card"><div class="row wrapb"><h2>ภาพรวมนักศึกษา (${studs.length} คน)</h2><div class="grow"></div>
+          <span class="muted tiny">อัปเดต ${new Date().toLocaleTimeString('th-TH')}</span><button class="btn small" id="rl">↻ รีเฟรช</button></div>
+        ${studs.length ? `<table class="tbl"><thead><tr><th>นักศึกษา</th><th>ชุดล่าสุด</th><th>สถานะ</th><th>คะแนนที่ส่งแล้ว</th><th>ครั้งที่สอบ</th><th></th></tr></thead><tbody>${ov}</tbody></table>` : '<p class="muted">ยังไม่มีบัญชีนักศึกษาที่ได้รับอนุมัติ</p>'}</section>
+      <section class="card"><div class="row wrapb"><h2>กำลังทำข้อสอบอยู่ตอนนี้ (${live.length})</h2><div class="grow"></div>
+</div>
         ${live.length ? `<table class="tbl"><thead><tr><th>นักศึกษา</th><th>ชุดข้อสอบ</th><th>Part</th><th>ตอบแล้ว</th><th>เวลาที่เหลือ</th></tr></thead><tbody>
           ${live.map(({ a, p, i }) => { const s = Store.scorePart(p); return `<tr><td>${esc(uName(a.user))}</td><td>${esc(setName(a))}</td><td><b>Part ${i + 1}</b>/${a.parts.length}</td><td>${s.answered}/${s.total}</td><td>${fmtT(p.endAt - Date.now())}</td></tr>`; }).join('')}</tbody></table>`
           : '<p class="muted">ไม่มีใครกำลังทำข้อสอบ</p>'}
@@ -279,6 +291,7 @@
           </div>`; }).join('') : '<p class="muted">ยังไม่มีประวัติการสอบตามตัวกรอง</p>'}
       </section>${cmp}`;
       document.getElementById('rl').onclick = refresh;
+      $ad.querySelectorAll('[data-pu]').forEach(b => b.onclick = () => { fUser = b.dataset.pu; fSet = ''; sessionStorage.setItem('nl2_prog_user', fUser); sessionStorage.setItem('nl2_prog_set', ''); render(); document.getElementById('fu').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
       document.getElementById('fu').onchange = e => { fUser = e.target.value; sessionStorage.setItem('nl2_prog_user', fUser); render(); };
       document.getElementById('fs').onchange = e => { fSet = e.target.value; sessionStorage.setItem('nl2_prog_set', fSet); render(); };
     }
