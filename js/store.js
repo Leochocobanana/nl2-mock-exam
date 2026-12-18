@@ -338,6 +338,14 @@ const Store = (() => {
     attemptsList.push(a); bg(writeAttempt(a)); return a;
   }
   function getAttempt(id) { return attemptsList.find(a => a.id === id); }
+  /* admin: re-read every account's attempts (live progress); keeps own unsaved local copies */
+  async function reloadAttempts() {
+    if (!profile || profile.role !== 'admin') return attemptsList;
+    const fresh = (await db.collection('attempts').get()).docs.map(d => { try { return JSON.parse(d.data().json); } catch (e) { return null; } }).filter(Boolean);
+    const mine = attemptsList.filter(a => pending[a.id]);
+    attemptsList = fresh.filter(a => !mine.some(m => m.id === a.id)).concat(mine);
+    return attemptsList;
+  }
   function saveAttempt(a) {
     const i = attemptsList.findIndex(x => x.id === a.id); if (i >= 0) attemptsList[i] = a; else attemptsList.push(a);
     clearTimeout(pending[a.id]);
@@ -383,7 +391,7 @@ const Store = (() => {
     users, userName, setRole, setStatus, deleteUser,
     bank, saveStem, removeStem, exportBank, importBank, appendBank, imageURL, hydrateImages, uploadImage, clearCache: idb.clear,
     sets, saveSets, activeSetId, setActive, getSet, setStats, generateSet, updateSet, deleteSet, replaceStemInSet, usableQs,
-    buildExam, partQuestions, attempts, myAttempts, createAttempt, getAttempt, saveAttempt, flush, deleteAttempt, scorePart,
+    buildExam, partQuestions, attempts, reloadAttempts, myAttempts, createAttempt, getAttempt, saveAttempt, flush, deleteAttempt, scorePart,
     disputes, addDispute, updateDispute, settings, saveSettings, uid, QPP, MINUTES
   };
 })();

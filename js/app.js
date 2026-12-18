@@ -196,7 +196,7 @@
   const SUBJ_TH = { 'Oral Medicine/Diagnosis': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Oral Medicine/Pathology': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Occlusion/TMD': 'บดเคี้ยว/ปวดใบหน้า', 'Oral Surgery': 'ศัลยศาสตร์ช่องปาก', 'Periodontics': 'ปริทันตวิทยา', 'Operative/Restorative': 'ทันตกรรมบูรณะ/หัตถการ', 'Endodontics': 'เอ็นโดดอนต์', 'Prosthodontics': 'ทันตกรรมประดิษฐ์', 'Orthodontics': 'ทันตกรรมจัดฟัน', 'Pediatric Dentistry': 'ทันตกรรมสำหรับเด็ก', 'Community/Public Health': 'ทันตกรรมชุมชน', 'Pharmacology/Medically compromised': 'ผู้ป่วยมีโรคประจำตัว/ยา', 'Oral Radiology': 'รังสีวิทยา', 'Dental Materials': 'ทันตวัสดุ', 'Other': 'อื่นๆ' };
   const TASK_TH = { HP: 'Health promotion', MECH: 'Mechanism of diseases', DX: 'Data gathering & Dx', PM: 'Pt management & Tx', PROC: 'Procedures', CONCEPT: 'Concepts', SOCIAL: 'Social determinants', COMMDX: 'Community diagnosis', PLAN: 'Planning/Evaluation' };
   const LEVEL_TH = { R: 'R (จำ/เข้าใจ)', A: 'A (นำไปใช้)', P: 'P (แก้ปัญหา)' };
-  function breakdownHTML(parts) {
+  function subjStats(parts) {
     const by = {}, byT = {};
     parts.forEach(p => Store.partQuestions(p).forEach(({ q, stem }) => {
       if (!q.answer) return;
@@ -204,6 +204,11 @@
       const k = q.subject || stem.subject || 'Other'; (by[k] = by[k] || [0, 0])[1]++; if (ok) by[k][0]++;
       if (q.task) { const t = q.task; (byT[t] = byT[t] || [0, 0])[1]++; if (ok) byT[t][0]++; }
     }));
+    return { by, byT };
+  }
+  const subjName = k => SUBJ_TH[k] || k;
+  function breakdownHTML(parts) {
+    const { by, byT } = subjStats(parts);
     const rows = o => Object.entries(o).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([k, [c, n]]) => {
       const pct = Math.round(c / n * 100);
       return `<div class="bd-row"><span class="bd-name">${esc(SUBJ_TH[k] || TASK_TH[k] || k)}</span><span class="bd-bar"><i style="width:${pct}%" class="${pct < 50 ? 'lo' : pct < 70 ? 'mid' : 'hi'}"></i></span><span class="bd-n">${c}/${n} · ${pct}%</span></div>`;
@@ -211,6 +216,78 @@
     if (!Object.keys(by).length) return '';
     return `<section class="card"><h2>วิเคราะห์ผลรายสาขา</h2><p class="tiny muted">เรียงจากสาขาที่ได้คะแนนน้อยที่สุด ควรทบทวนสาขาด้านบนก่อน</p>${rows(by)}
       ${Object.keys(byT).length ? `<h3>ตาม Professional task (TOS)</h3>${rows(byT)}` : ''}</section>`;
+  }
+  /* ---- admin: student progress ---- */
+  function adminProgress($ad, me) {
+    const fmtT = ms => { ms = Math.max(0, ms); const m = Math.floor(ms / 60000); return `${Math.floor(m / 60) ? Math.floor(m / 60) + ' ชม. ' : ''}${m % 60} นาที`; };
+    const pct = (c, n) => n ? Math.round(c / n * 100) : 0;
+    const cls = v => v < 50 ? 'r' : v < 70 ? 'y' : 'g';
+    let fUser = sessionStorage.getItem('nl2_prog_user') || '', fSet = sessionStorage.getItem('nl2_prog_set') || Store.activeSetId() || '';
+    function setName(a) { const st = a.setId && Store.getSet(a.setId); return st ? st.name : (a.title || 'ชุดสุ่ม'); }
+    function partState(p) {
+      if (p.submittedAt) return 'done';
+      if (p.startedAt && p.endAt && p.endAt > Date.now()) return 'live';
+      if (p.startedAt) return 'expired';
+      return 'todo';
+    }
+    function render() {
+      const users = Store.users().filter(u => u.status === 'approved' || Store.attempts().some(a => a.user === u.uid));
+      const uName = id => { const u = Store.users().find(x => x.uid === id); return u ? (u.name || u.email) : id; };
+      const all = Store.attempts().slice().sort((a, b) => b.createdAt - a.createdAt);
+      const live = [];
+      all.forEach(a => a.parts.forEach((p, i) => { if (partState(p) === 'live') live.push({ a, p, i }); }));
+      const sets = [...new Map(all.filter(a => a.setId).map(a => [a.setId, setName(a)])).entries()];
+      const list = all.filter(a => (!fUser || a.user === fUser) && (!fSet || a.setId === fSet || (fSet === '_rand' && !a.setId)));
+      // per-subject comparison (latest complete attempt of each student in chosen set)
+      let cmp = '';
+      if (fSet && fSet !== '_rand') {
+        const latest = {};
+        all.filter(a => a.setId === fSet && isComplete(a)).forEach(a => { if (!latest[a.user]) latest[a.user] = a; });
+        const rows = Object.values(latest);
+        if (rows.length) {
+          const st = rows.map(a => ({ a, s: subjStats(a.parts), sum: summary(a) }));
+          const subs = [...new Set(st.flatMap(x => Object.keys(x.s.by)))].sort((x, y) => subjName(x).localeCompare(subjName(y), 'th'));
+          cmp = `<section class="card"><h2>เปรียบเทียบรายวิชา (ผลสอบครบชุดล่าสุดของแต่ละคน)</h2><div class="tblwrap"><table class="tbl cmp"><thead><tr><th>นักศึกษา</th><th>รวม</th>${subs.map(k => `<th>${esc(subjName(k))}</th>`).join('')}</tr></thead><tbody>
+            ${st.map(x => `<tr><td>${esc(uName(x.a.user))}</td><td><b>${x.sum.c}/${x.sum.k}</b><br><span class="tag ${cls(x.sum.pct)}">${x.sum.pct}%</span></td>${subs.map(k => { const v = x.s.by[k]; return v ? `<td>${v[0]}/${v[1]}<br><span class="tag ${cls(pct(v[0], v[1]))}">${pct(v[0], v[1])}%</span></td>` : '<td class="muted">-</td>'; }).join('')}</tr>`).join('')}
+            <tr class="avg"><td>เฉลี่ย</td><td>${pct(st.reduce((n, x) => n + x.sum.c, 0), st.reduce((n, x) => n + x.sum.k, 0))}%</td>${subs.map(k => { let c = 0, n = 0; st.forEach(x => { const v = x.s.by[k]; if (v) { c += v[0]; n += v[1]; } }); return `<td>${pct(c, n)}%</td>`; }).join('')}</tr>
+          </tbody></table></div></section>`;
+        }
+      }
+      $ad.innerHTML = `<section class="card"><div class="row wrapb"><h2>กำลังทำข้อสอบอยู่ตอนนี้ (${live.length})</h2><div class="grow"></div>
+          <span class="muted tiny" id="rtime">อัปเดต ${new Date().toLocaleTimeString('th-TH')}</span><button class="btn small" id="rl">↻ รีเฟรช</button></div>
+        ${live.length ? `<table class="tbl"><thead><tr><th>นักศึกษา</th><th>ชุดข้อสอบ</th><th>Part</th><th>ตอบแล้ว</th><th>เวลาที่เหลือ</th></tr></thead><tbody>
+          ${live.map(({ a, p, i }) => { const s = Store.scorePart(p); return `<tr><td>${esc(uName(a.user))}</td><td>${esc(setName(a))}</td><td><b>Part ${i + 1}</b>/${a.parts.length}</td><td>${s.answered}/${s.total}</td><td>${fmtT(p.endAt - Date.now())}</td></tr>`; }).join('')}</tbody></table>`
+          : '<p class="muted">ไม่มีใครกำลังทำข้อสอบ</p>'}
+        <p class="tiny muted">ข้อมูลอัปเดตเมื่อเครื่องนักศึกษาบันทึกคำตอบ (ทุกครั้งที่ตอบ) กดรีเฟรชเพื่อดูล่าสุด</p></section>
+      <section class="card"><div class="row wrapb"><h2>ประวัติการสอบรายบุคคล</h2><div class="grow"></div>
+          <select id="fu"><option value="">ทุกคน</option>${users.map(u => `<option value="${u.uid}" ${u.uid === fUser ? 'selected' : ''}>${esc(u.name || u.email)}</option>`).join('')}</select>
+          <select id="fs"><option value="">ทุกชุด</option>${sets.map(([id, n]) => `<option value="${id}" ${id === fSet ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="_rand" ${fSet === '_rand' ? 'selected' : ''}>ชุดสุ่ม</option></select></div>
+        ${list.length ? list.map(a => {
+          const sum = summary(a), done = isComplete(a);
+          const ss = done ? subjStats(a.parts) : null;
+          return `<div class="pa ${done ? 'done' : ''}"><div class="row wrapb"><b>${esc(uName(a.user))}</b><span class="muted">· ${esc(setName(a))} · ครั้งที่ ${attemptNo(a)} · เริ่ม ${fmtDate(a.createdAt)}</span><div class="grow"></div>
+              ${done ? `<span class="tag g">ครบชุด ${sum.c}/${sum.k} (${sum.pct}%)</span>` : `<span class="tag y">ทำแล้ว ${sum.done}/${a.parts.length} Part</span>`}
+              ${sum.done ? `<a class="btn tiny ghost" href="#/result/${a.id}">ดูคำตอบ</a>` : ''}</div>
+            <div class="pa-parts">${a.parts.map((p, i) => { const stt = partState(p), s = Store.scorePart(p);
+              return `<div class="pp ${stt}"><div>Part ${i + 1}</div>${stt === 'done' ? `<b>${s.correct}<small>/${s.keyed}</small></b><span class="tiny">${pct(s.correct, s.keyed)}% · ${fmtDate(p.submittedAt)}</span>`
+                : stt === 'live' ? `<b class="tiny">กำลังทำ</b><span class="tiny">ตอบ ${s.answered}/${s.total} · เหลือ ${fmtT(p.endAt - Date.now())}</span>`
+                : stt === 'expired' ? `<b class="tiny">หมดเวลา (ยังไม่ส่ง)</b><span class="tiny">ตอบ ${s.answered}/${s.total}</span>`
+                : '<span class="tiny muted">ยังไม่เริ่ม</span>'}</div>`; }).join('')}</div>
+            ${ss ? `<details class="pa-sub"><summary>สรุปคะแนนรายวิชา</summary><table class="tbl"><thead><tr><th>รายวิชา</th><th>ถูก/ทั้งหมด</th><th>%</th></tr></thead><tbody>
+              ${Object.entries(ss.by).sort((x, y) => subjName(x[0]).localeCompare(subjName(y[0]), 'th')).map(([k, [c, n]]) => `<tr><td>${esc(subjName(k))}</td><td>${c}/${n}</td><td><span class="tag ${cls(pct(c, n))}">${pct(c, n)}%</span></td></tr>`).join('')}
+              <tr class="avg"><td>รวม</td><td>${sum.c}/${sum.k}</td><td>${sum.pct}%</td></tr></tbody></table></details>` : ''}
+          </div>`; }).join('') : '<p class="muted">ยังไม่มีประวัติการสอบตามตัวกรอง</p>'}
+      </section>${cmp}`;
+      document.getElementById('rl').onclick = refresh;
+      document.getElementById('fu').onchange = e => { fUser = e.target.value; sessionStorage.setItem('nl2_prog_user', fUser); render(); };
+      document.getElementById('fs').onchange = e => { fSet = e.target.value; sessionStorage.setItem('nl2_prog_set', fSet); render(); };
+    }
+    async function refresh() {
+      const b = document.getElementById('rl'); if (b) b.disabled = true;
+      try { await Store.reloadAttempts(); } catch (e) { toast('โหลดข้อมูลไม่สำเร็จ', 'bad'); }
+      if (document.body.contains($ad)) render();
+    }
+    render(); refresh();
   }
   /* ---- exam history helpers ---- */
   const isComplete = a => a.parts.length > 0 && a.parts.every(p => p.submittedAt);
@@ -513,11 +590,11 @@
     if (user.role !== 'admin') return go('#/home');
     const open = Store.disputes().filter(d => d.status === 'open').length;
     const pend = Store.users().filter(u => u.status === 'pending').length;
-    const tabs = [['sets', 'ชุดข้อสอบ'], ['bank', 'คลังข้อสอบ'], ['disputes', `คำโต้แย้ง${open ? ` <span class="badge">${open}</span>` : ''}`], ['users', `ผู้ใช้${pend ? ` <span class="badge">${pend}</span>` : ''}`], ['data', 'นำเข้า/สำรองข้อมูล']];
+    const tabs = [['sets', 'ชุดข้อสอบ'], ['bank', 'คลังข้อสอบ'], ['disputes', `คำโต้แย้ง${open ? ` <span class="badge">${open}</span>` : ''}`], ['users', `ผู้ใช้${pend ? ` <span class="badge">${pend}</span>` : ''}`], ['progress', 'ความคืบหน้านักศึกษา'], ['data', 'นำเข้า/สำรองข้อมูล']];
     $app.innerHTML = header(user) + `<main class="wrap"><nav class="tabs big">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'on' : ''}" href="#/admin/${k}">${l}</a>`).join('')}</nav><div id="ad"></div></main>`;
     bindHeader();
     const $ad = document.getElementById('ad');
-    (({ sets: adminSets, bank: adminBank, disputes: adminDisputes, users: adminUsers, data: adminData })[tab] || adminSets)($ad, user);
+    (({ sets: adminSets, bank: adminBank, disputes: adminDisputes, users: adminUsers, progress: adminProgress, data: adminData })[tab] || adminSets)($ad, user);
   }
 
   function adminSets($ad, me) {
