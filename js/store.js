@@ -239,6 +239,12 @@ const Store = (() => {
       if (i >= 0) { stems[i] = st; replaced++; } else { stems.push(st); added++; }
       chunkOf[st.id] = chunkFor(st); touched.add(chunkOf[st.id]);
     }
+    let patched = 0;
+    for (const [id, t] of Object.entries(json.topics || {})) {
+      const st = stems.find(x => x.id === id); if (!st) continue;
+      st.topic = t; const qt = json.qTopics && json.qTopics[id]; if (qt) st.qTopics = qt; else delete st.qTopics;
+      chunkOf[id] = chunkOf[id] || chunkFor(st); touched.add(chunkOf[id]); patched++;
+    }
     let k = 0;
     for (const c of touched) { progress(`บันทึกคลังข้อสอบ ${++k}/${touched.size}`); await writeChunk(c); }
     const imgs = Object.entries(json.images || {});
@@ -250,7 +256,7 @@ const Store = (() => {
     if (json.activateSet) config.activeSet = json.activateSet;
     await bumpVersion({ setsJson: JSON.stringify(config.sets), activeSet: config.activeSet });
     bankCache = null;
-    return { added, replaced, sets: newSets.length, images: imgs.length };
+    return { added, replaced, patched, sets: newSets.length, images: imgs.length };
   }
 
   const usableQs = s => s.questions.filter(q => q.usable !== false && q.choices && q.choices.length >= 2);

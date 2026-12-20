@@ -142,7 +142,7 @@
     const actDone = actList.filter(isComplete);
     const last = actDone[0], lastSum = last && summary(last);
     const best = actDone.length ? Math.max(...actDone.map(x => summary(x).pct)) : 0;
-    $app.innerHTML = header(user) + `<main class="wrap">
+    $app.innerHTML = header(user) + `<main class="wrap">${crumb([['#/home', 'หน้าแรก'], [null, 'เข้าสอบ']])}
       <section class="card hero">
         ${act ? `<div class="muted">ชุดข้อสอบที่เปิดสอบตอนนี้</div><h1>${esc(act.name)}</h1>
           <div class="facts left"><div><b>${act.parts.length}</b><span>Part</span></div><div><b>${actStats.q}</b><span>ข้อ</span></div><div><b>105</b><span>นาที / Part</span></div></div>
@@ -192,6 +192,139 @@
     };
     $app.querySelectorAll('[data-del]').forEach(bt => bt.onclick = async () => { if (await confirmBox('ลบประวัติการสอบ', 'ลบผลสอบครั้งนี้และคำตอบทั้งหมด?', 'ลบ', true)) { Store.deleteAttempt(bt.dataset.del); route(); } });
   }
+  /* ---- breadcrumb ---- */
+  function crumb(items) { return `<nav class="crumb">${items.map(([h, t]) => h ? `<a href="${h}">${esc(t)}</a>` : `<span>${esc(t)}</span>`).join('<i>›</i>')}</nav>`; }
+
+  /* ---- "Mark จะอ่านเพิ่ม" (stored inside the student's own attempts: attempt.marks = {qid: time}) ---- */
+  const MARK_LABEL = 'Mark จะอ่านเพิ่ม‼️';
+  function myMarks(user) {
+    const m = {};
+    Store.myAttempts(user.username).forEach(a => Object.entries(a.marks || {}).forEach(([q, t]) => { if (!m[q] || t < m[q].t) m[q] = { t, a: a.id }; }));
+    return m;
+  }
+  const isMarked = (user, qid) => Store.myAttempts(user.username).some(a => a.marks && a.marks[qid]);
+  function toggleMark(user, a, qid) {
+    if (isMarked(user, qid)) {
+      Store.myAttempts(user.username).forEach(x => { if (x.marks && x.marks[qid]) { delete x.marks[qid]; Store.saveAttempt(x); } });
+      toast('เอาออกจากรายการอ่านเพิ่มแล้ว'); return false;
+    }
+    a.marks = a.marks || {}; a.marks[qid] = Date.now(); Store.saveAttempt(a);
+    toast('เพิ่มในรายการ "จะอ่านเพิ่ม" แล้ว', 'ok'); return true;
+  }
+  const markBtn = (user, qid, id = '') => { const on = isMarked(user, qid); return `<button class="btn small markbtn ${on ? 'on' : ''}" ${id ? `id="${id}"` : ''} data-mark="${qid}" title="${on ? 'กดอีกครั้งเพื่อเอาออก' : 'เก็บข้อนี้ไว้อ่านทบทวนทีหลัง'}">${on ? '✓ ' : ''}${MARK_LABEL}</button>`; };
+
+  /* topic of a question (for grouping): stem topic label > TOS topic > none */
+  function topicOf(stem, q) {
+    const i = stem.questions.indexOf(q);
+    return (stem.qTopics && stem.qTopics[i]) || stem.topic || q.tosTopic || 'ยังไม่ระบุเรื่อง';
+  }
+
+  /* ---- start page: exam or review ---- */
+  function viewStart(user) {
+    const nMarks = Object.keys(myMarks(user)).length;
+    const nRes = Store.myAttempts(user.username).filter(a => a.parts.some(p => p.submittedAt)).length;
+    const act = Store.activeSetId() ? Store.getSet(Store.activeSetId()) : null;
+    $app.innerHTML = header(user) + `<main class="wrap"><section class="card"><h1>สวัสดี ${esc(user.name)}</h1><p class="muted">วันนี้อยากทำอะไร</p>
+      <div class="bigchoice">
+        <a class="choicecard ck-exam" href="#/test"><div class="ic">📝</div><h2>เข้าสอบ</h2><p>${act ? `ชุดที่เปิดสอบ: <b>${esc(act.name)}</b>` : 'ยังไม่มีชุดที่เปิดสอบ'}</p><span class="btn primary">ไปหน้าสอบ</span></a>
+        <a class="choicecard ck-review" href="#/review"><div class="ic">📚</div><h2>ทบทวนย้อนหลัง</h2><p>ผลสอบที่มีคะแนน ${nRes} ครั้ง · ข้อที่ Mark ไว้ ${nMarks} ข้อ</p><span class="btn">ไปหน้าทบทวน</span></a>
+      </div></section>${myDisputesHTML(user)}</main>`;
+    bindHeader();
+  }
+  function viewReview(user) {
+    const nMarks = Object.keys(myMarks(user)).length;
+    const nRes = Store.myAttempts(user.username).filter(a => a.parts.some(p => p.submittedAt)).length;
+    $app.innerHTML = header(user) + `<main class="wrap">${crumb([['#/home', 'หน้าแรก'], [null, 'ทบทวนย้อนหลัง']])}<section class="card"><h1>ทบทวนย้อนหลัง</h1>
+      <div class="bigchoice">
+        <a class="choicecard" href="#/review/results"><div class="ic">📊</div><h2>ดูผลสอบที่มีคะแนนแล้ว</h2><p>${nRes ? `${nRes} ครั้ง แยกตามชุด พร้อมเฉลย และสรุปว่าควรทบทวนวิชา/เรื่องใด` : 'ยังไม่มีผลสอบ'}</p></a>
+        <a class="choicecard ck-mark" href="#/review/marks"><div class="ic">‼️</div><h2>ดูตามข้อที่ ${esc(MARK_LABEL)}</h2><p>${nMarks ? `${nMarks} ข้อ จัดกลุ่มตามรายวิชาและเรื่อง` : 'ยังไม่ได้ Mark ข้อใด — กดปุ่ม Mark ที่มุมขวาบนของแต่ละข้อระหว่างสอบหรือดูเฉลย'}</p></a>
+      </div></section></main>`;
+    bindHeader();
+  }
+  /* weak subjects + topics to review (from submitted parts) */
+  function adviceHTML(parts, full) {
+    const { by } = subjStats(parts);
+    const rows = Object.entries(by).map(([k, [c, n]]) => ({ k, c, n, p: Math.round(c / n * 100) }));
+    if (!rows.length) return '';
+    rows.sort((x, y) => y.p - x.p);
+    const good = rows.filter(r => r.p >= 70), weak = rows.filter(r => r.p < 60).sort((x, y) => x.p - y.p);
+    const focus = weak.length ? weak : rows.slice(-3).reverse();
+    const topics = {};
+    parts.forEach(p => Store.partQuestions(p).forEach(({ q, stem }) => {
+      if (!q.answer) return; const sk = q.subject || stem.subject || 'Other';
+      if (!focus.some(f => f.k === sk)) return;
+      const t = topicOf(stem, q), key = sk + '|' + t; const o = topics[key] = topics[key] || { sk, t, wrong: 0, n: 0 };
+      o.n++; if ((p.answers[q.id] || {}).choice !== q.answer) o.wrong++;
+    }));
+    const tl = sk => Object.values(topics).filter(o => o.sk === sk && o.wrong && o.t !== 'ยังไม่ระบุเรื่อง').sort((x, y) => y.wrong - x.wrong || y.wrong / y.n - x.wrong / x.n).slice(0, 5);
+    return `<section class="card advice"><h2>${full ? 'สรุปภาพรวมทั้งชุด' : 'สรุปจาก Part ที่ส่งแล้ว'}</h2>
+      <div class="adv-grid">
+        <div><h3>✅ ทำได้ดี</h3>${good.length ? good.map(r => `<div class="advrow"><span>${esc(subjName(r.k))}</span><b>${r.p}%</b></div>`).join('') : '<p class="muted tiny">ยังไม่มีวิชาที่ได้ ≥70%</p>'}</div>
+        <div><h3>📌 ควรทบทวน</h3>${focus.map(r => `<div class="advrow"><span>${esc(subjName(r.k))}</span><b class="${r.p < 50 ? 'lo' : ''}">${r.p}% <small>(${r.c}/${r.n})</small></b></div>
+          ${tl(r.k).length ? `<ul class="advtopics">${tl(r.k).map(o => `<li>${esc(o.t)} <span class="muted tiny">ผิด ${o.wrong}/${o.n}</span></li>`).join('')}</ul>` : ''}`).join('')}</div>
+      </div><p class="tiny muted">ทำได้ดี = ≥70% · ควรทบทวน = ต่ำกว่า 60% (ถ้าไม่มี จะแสดง 3 วิชาที่คะแนนต่ำสุด) · เรื่องที่แสดงคือเรื่องที่ตอบผิดบ่อยที่สุดในวิชานั้น</p></section>`;
+  }
+  function viewReviewResults(user) {
+    const list = Store.myAttempts(user.username).filter(a => a.parts.some(p => p.submittedAt)).sort((x, y) => y.createdAt - x.createdAt);
+    const groups = new Map();
+    list.forEach(a => { const k = a.setId || a.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); });
+    $app.innerHTML = header(user) + `<main class="wrap">${crumb([['#/home', 'หน้าแรก'], ['#/review', 'ทบทวนย้อนหลัง'], [null, 'ผลสอบที่มีคะแนนแล้ว']])}
+      ${list.length ? [...groups.values()].map(arr => {
+        const st = arr[0].setId ? Store.getSet(arr[0].setId) : null, name = st ? st.name : arr[0].title;
+        return `<section class="card"><div class="row wrapb"><h2>${esc(name)}</h2><span class="muted tiny">${arr.length} ครั้ง</span></div>
+          ${arr.map(a => { const sm = summary(a), full = isComplete(a);
+            return `<div class="rv-att"><div class="row wrapb"><b>ครั้งที่ ${a.setId ? attemptNo(a) : 1}</b><span class="muted tiny">${fmtDate(a.createdAt)}</span>
+                ${full ? `<span class="tag g">ครบ 4 Part · ${sm.c}/${sm.k} (${sm.pct}%)</span>` : `<span class="tag y">ส่งแล้ว ${sm.done}/${a.parts.length} Part</span>`}</div>
+              <div class="pa-parts">${a.parts.map((p, i) => sm.parts[i] ? `<a class="pp done" href="#/result/${a.id}/${i}"><div>Part ${i + 1}</div><b>${sm.parts[i].correct}<small>/${sm.parts[i].keyed}</small></b><span class="tiny">ดูคำตอบและเฉลย ›</span></a>` : `<div class="pp"><div>Part ${i + 1}</div><span class="tiny muted">ยังไม่ส่ง</span></div>`).join('')}</div>
+              ${full ? `<details class="pa-sub" ${a === arr[0] ? 'open' : ''}><summary>สรุปภาพรวม: วิชาที่ทำได้ดี / ควรทบทวน</summary>${adviceHTML(a.parts, true)}${breakdownHTML(a.parts)}</details>` : ''}</div>`; }).join('')}</section>`;
+      }).join('') : '<section class="card"><p class="muted">ยังไม่มีผลสอบ — เมื่อส่ง Part ใดแล้วจะมาแสดงที่นี่</p><a class="btn primary" href="#/test">ไปหน้าสอบ</a></section>'}</main>`;
+    bindHeader();
+  }
+  function viewMarks(user) {
+    const marks = myMarks(user), B = Store.bank();
+    let q0 = sessionStorage.getItem('nl2_mk_q') || '', subj = sessionStorage.getItem('nl2_mk_s') || '';
+    // latest answer of mine for each question
+    const mine = {};
+    Store.myAttempts(user.username).slice().sort((x, y) => x.createdAt - y.createdAt).forEach(a => a.parts.forEach(p => { if (p.submittedAt) Object.entries(p.answers).forEach(([q, v]) => { if (v && v.choice) mine[q] = v.choice; }); }));
+    function render() {
+      const items = Object.entries(marks).map(([qid, m]) => { const r = B.byQ[qid]; return r ? { qid, m, q: r.q, stem: r.stem } : null; }).filter(Boolean);
+      const bySub = {};
+      items.forEach(it => { const sk = it.q.subject || it.stem.subject || 'Other'; (bySub[sk] = bySub[sk] || []).push(it); });
+      const subs = Object.keys(bySub).sort((x, y) => subjName(x).localeCompare(subjName(y), 'th'));
+      const kw = q0.trim().toLowerCase();
+      const shown = subs.filter(k => !subj || k === subj);
+      $app.innerHTML = header(user) + `<main class="wrap">${crumb([['#/home', 'หน้าแรก'], ['#/review', 'ทบทวนย้อนหลัง'], [null, 'ข้อที่ Mark จะอ่านเพิ่ม']])}
+        <section class="card"><div class="row wrapb"><h1>${esc(MARK_LABEL)} <span class="muted">(${items.length} ข้อ)</span></h1><div class="grow"></div>
+          <input id="mkq" placeholder="ค้นหาในโจทย์/คำอธิบาย" value="${esc(q0)}"></div>
+          ${items.length ? `<div class="chips"><button class="chip ${!subj ? 'on' : ''}" data-s="">ทุกวิชา (${items.length})</button>${subs.map(k => `<button class="chip ${subj === k ? 'on' : ''}" data-s="${esc(k)}">${esc(subjName(k))} (${bySub[k].length})</button>`).join('')}</div>` : '<p class="muted">ยังไม่ได้ Mark ข้อใด — ระหว่างสอบหรือตอนดูเฉลย กดปุ่ม <b>' + esc(MARK_LABEL) + '</b> ที่มุมขวาบนของข้อนั้น</p>'}
+        </section>
+        ${shown.map(k => {
+          const tg = {};
+          bySub[k].filter(it => !kw || (it.q.text + ' ' + it.stem.case + ' ' + (it.q.explanation || '')).toLowerCase().includes(kw)).forEach(it => { const t = topicOf(it.stem, it.q); (tg[t] = tg[t] || []).push(it); });
+          const tks = Object.keys(tg).sort((x, y) => (x === 'ยังไม่ระบุเรื่อง') - (y === 'ยังไม่ระบุเรื่อง') || tg[y].length - tg[x].length || x.localeCompare(y));
+          if (!tks.length) return '';
+          return `<section class="card mk-sub"><h2>${esc(subjName(k))} <span class="muted tiny">${bySub[k].length} ข้อ</span></h2>
+            ${tks.map(t => `<div class="mk-topic"><h3>📖 ${esc(t)} <span class="muted tiny">${tg[t].length} ข้อ</span></h3>
+              ${tg[t].map(it => { const my = mine[it.qid]; const ok = my && my === it.q.answer;
+                return `<details class="mk-item"><summary><span class="mk-q">${esc(it.q.text.length > 140 ? it.q.text.slice(0, 140) + '…' : it.q.text)}</span>${my ? `<span class="tag ${ok ? 'g' : 'r'}">${ok ? 'เคยตอบถูก' : 'เคยตอบผิด'}</span>` : ''}</summary>
+                  <div class="mk-body"><div class="row"><span class="muted tiny">${esc(it.stem.source || '')} · Mark เมื่อ ${fmtDate(it.m.t)}</span><div class="grow"></div>${markBtn(user, it.qid)}</div>
+                  <div class="case">${nl(it.stem.case)}</div>${imgsHTML(it.stem.images)}
+                  <div class="qtext">${nl(it.q.text)}</div>${imgsHTML(it.q.images)}
+                  <div class="choices ro">${it.q.choices.map(c => `<div class="choice ${c.key === it.q.answer ? 'key' : ''} ${c.key === my && c.key !== it.q.answer ? 'mine' : ''}"><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span>${c.key === my ? '<em>คำตอบล่าสุดของคุณ</em>' : ''}</div>`).join('')}</div>
+                  <div class="expl"><div>${it.q.explanation ? nl(it.q.explanation) : '<span class="muted">ยังไม่มีคำอธิบาย</span>'}</div>
+                  ${it.q.reference ? `<div class="ref">📚 อ้างอิง: ${esc(it.q.reference)}</div>` : ''}</div></div></details>`; }).join('')}</div>`).join('')}</section>`;
+        }).join('')}</main>`;
+      bindHeader();
+      $app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { subj = b.dataset.s; sessionStorage.setItem('nl2_mk_s', subj); render(); });
+      const inp = document.getElementById('mkq'); inp.oninput = () => { q0 = inp.value; sessionStorage.setItem('nl2_mk_q', q0); clearTimeout(inp._t); inp._t = setTimeout(() => { render(); const i2 = document.getElementById('mkq'); i2.focus(); i2.setSelectionRange(q0.length, q0.length); }, 300); };
+      $app.querySelectorAll('details.mk-item').forEach(d => d.addEventListener('toggle', () => { if (d.open) bindZoom(d); }, { once: true }));
+      $app.querySelectorAll('[data-mark]').forEach(b => b.onclick = e => { e.preventDefault(); const qid = b.dataset.mark;
+        Store.myAttempts(user.username).forEach(x => { if (x.marks && x.marks[qid]) { delete x.marks[qid]; Store.saveAttempt(x); } });
+        delete marks[qid]; toast('เอาออกจากรายการอ่านเพิ่มแล้ว'); render(); });
+    }
+    render();
+  }
+
   /* ---- TOS labels & per-subject breakdown ---- */
   const SUBJ_TH = { 'Oral Medicine/Diagnosis': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Oral Medicine/Pathology': 'วินิจฉัย/เวชศาสตร์ช่องปาก', 'Occlusion/TMD': 'บดเคี้ยว/ปวดใบหน้า', 'Oral Surgery': 'ศัลยศาสตร์ช่องปาก', 'Periodontics': 'ปริทันตวิทยา', 'Operative/Restorative': 'ทันตกรรมบูรณะ/หัตถการ', 'Endodontics': 'เอ็นโดดอนต์', 'Prosthodontics': 'ทันตกรรมประดิษฐ์', 'Orthodontics': 'ทันตกรรมจัดฟัน', 'Pediatric Dentistry': 'ทันตกรรมสำหรับเด็ก', 'Community/Public Health': 'ทันตกรรมชุมชน', 'Pharmacology/Medically compromised': 'ผู้ป่วยมีโรคประจำตัว/ยา', 'Oral Radiology': 'รังสีวิทยา', 'Dental Materials': 'ทันตวัสดุ', 'Other': 'อื่นๆ' };
   const TASK_TH = { HP: 'Health promotion', MECH: 'Mechanism of diseases', DX: 'Data gathering & Dx', PM: 'Pt management & Tx', PROC: 'Procedures', CONCEPT: 'Concepts', SOCIAL: 'Social determinants', COMMDX: 'Community diagnosis', PLAN: 'Planning/Evaluation' };
@@ -436,7 +569,7 @@
       const sel = pending[q.id] !== undefined ? pending[q.id] : saved.choice;
       $q.innerHTML = `<div class="qhead"><span class="qno">ข้อ ${cur + 1}</span><span class="muted">(${idxInStem + 1}/${nInStem} ของ stem นี้)</span>
           <span class="st ${status(q)}">${{ r: 'ยังไม่บันทึก', y: 'ไม่แน่ใจ', g: 'ยืนยันแล้ว' }[status(q)]}</span>
-          <div class="grow"></div><button class="btn small ${p.flags[q.id] ? 'flagon' : 'ghost'}" id="flag">🚩 ${p.flags[q.id] ? 'เอาธงออก' : 'ปักธง'}</button></div>
+          <div class="grow"></div><button class="btn small ${p.flags[q.id] ? 'flagon' : 'ghost'}" id="flag">🚩 ${p.flags[q.id] ? 'เอาธงออก' : 'ปักธง'}</button>${markBtn(user, q.id, 'mark')}</div>
         <div class="qtext">${nl(q.text)}</div>${imgsHTML(q.images)}
         <div class="choices">${q.choices.map(c => `<label class="choice ${sel === c.key ? 'sel' : ''}"><input type="radio" name="ch" value="${c.key}" ${sel === c.key ? 'checked' : ''}><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span></label>`).join('')}</div>
         <div class="qactions"><button class="btn" id="prev" ${cur === 0 ? 'disabled' : ''}>◀ ก่อนหน้า</button><div class="grow"></div>
@@ -445,6 +578,7 @@
       bindZoom($q);
       $q.querySelectorAll('input[name=ch]').forEach(r => r.onchange = () => { pending[q.id] = r.value; show(cur); renderNav(); });
       document.getElementById('flag').onclick = toggleFlag;
+      document.getElementById('mark').onclick = () => { toggleMark(user, a, q.id); show(cur); };
       document.getElementById('prev').onclick = () => show(cur - 1);
       document.getElementById('next').onclick = () => show(cur + 1);
       document.getElementById('unsure').onclick = () => save('yellow');
@@ -539,14 +673,15 @@
     $app.innerHTML = header(user) + `<main class="wrap">
       <section class="card"><div class="row wrapb"><h2>ผลสอบ: ${esc(a.title)}${a.setId ? ` <span class="muted tiny">ครั้งที่ ${attemptNo(a)} · ${fmtDate(a.createdAt)}</span>` : ''}</h2><div class="grow"></div>
         ${a.user === user.username && a.setId && Store.getSet(a.setId) && isComplete(a) && !Store.myAttempts(user.username).some(x => x.setId === a.setId && !isComplete(x)) ? `<button class="btn small" data-retake="${a.setId}">สอบชุดนี้ใหม่อีกครั้ง</button>` : ''}
-        <a class="btn small ghost" href="#/home">กลับหน้าหลัก</a></div>
+        <a class="btn small ghost" href="#/review/results">ผลสอบทั้งหมด</a><a class="btn small ghost" href="#/home">หน้าแรก</a></div>
         <div class="scores">${sc.map(s => `<a class="scorebox ${s.i === pi ? 'on' : ''}" href="#/result/${a.id}/${s.i}"><div>Part ${s.i + 1}</div><b>${s.correct}<small>/${s.keyed}</small></b><div class="muted tiny">${s.keyed ? Math.round(s.correct / s.keyed * 100) : 0}%</div></a>`).join('')}
         <div class="scorebox total"><div>รวม</div><b>${C}<small>/${K}</small></b><div class="muted tiny">${K ? Math.round(C / K * 100) : 0}%</div></div></div>
         <p class="tiny muted">เฉลยส่วนใหญ่สร้างโดย AI และกำลังรอตรวจทาน หากเห็นว่าเฉลยผิดกด "โต้แย้งเฉลย" ได้ในแต่ละข้อ</p>
       </section>
+      ${adviceHTML(done.map(x => x.p), isComplete(a))}
       ${breakdownHTML(done.map(x => x.p))}
       <section class="card"><div class="row"><h2>เฉลย Part ${pi + 1}</h2><div class="grow"></div>
-        <select id="flt"><option value="all">ทุกข้อ</option><option value="wrong">ตอบผิด/ไม่ได้ตอบ</option><option value="right">ตอบถูก</option><option value="flag">ปักธง</option></select></div>
+        <select id="flt"><option value="all">ทุกข้อ</option><option value="wrong">ตอบผิด/ไม่ได้ตอบ</option><option value="right">ตอบถูก</option><option value="flag">ปักธง</option><option value="mark">Mark จะอ่านเพิ่ม</option></select></div>
         <div id="rv"></div></section></main>`;
     bindHeader();
     const $rv = document.getElementById('rv');
@@ -557,6 +692,7 @@
         if (filter === 'wrong' && (ok || !x.q.answer)) return;
         if (filter === 'right' && !ok) return;
         if (filter === 'flag' && !p.flags[x.q.id]) return;
+        if (filter === 'mark' && !isMarked(user, x.q.id)) return;
         if (lastStem !== x.stem.id) {
           if (lastStem) html += '</div>';
           html += `<div class="rstem"><div class="stemhead">STEM ${p.stemIds.indexOf(x.stem.id) + 1} <span class="muted tiny">${esc(x.stem.source)}</span></div><div class="case">${nl(x.stem.case)}</div>${imgsHTML(x.stem.images)}`;
@@ -566,7 +702,7 @@
         html += `<div class="rq ${!x.q.answer ? 'nokey' : ok ? 'right' : 'wrong'}">
           <div class="qhead"><span class="qno">ข้อ ${i + 1}</span>${p.flags[x.q.id] ? '🚩' : ''}
             <span class="st ${!x.q.answer ? '' : ok ? 'g' : 'r'}">${!x.q.answer ? 'ยังไม่มีเฉลย' : ok ? 'ถูก' : ans ? 'ผิด' : 'ไม่ได้ตอบ'}</span><div class="grow"></div>
-            <button class="btn tiny ghost" data-disp="${x.q.id}">โต้แย้งเฉลย</button></div>
+            <button class="btn tiny ghost" data-disp="${x.q.id}">โต้แย้งเฉลย</button>${a.user === user.username ? markBtn(user, x.q.id) : ''}</div>
           <div class="qtext">${nl(x.q.text)}</div>${imgsHTML(x.q.images)}
           <div class="choices ro">${x.q.choices.map(c => `<div class="choice ${c.key === x.q.answer ? 'key' : ''} ${c.key === ans && c.key !== x.q.answer ? 'mine' : ''}"><b>${c.key.toUpperCase()}.</b><span>${nl(c.text)}</span>${c.key === ans ? '<em>คำตอบของคุณ</em>' : ''}</div>`).join('')}</div>
           <details class="expl" ${filter !== 'all' ? 'open' : ''}><summary>คำอธิบาย ${srcLabel ? `<span class="tag">${srcLabel}</span>` : ''} ${x.q.confidence && x.q.answerSource === 'ai' ? `<span class="tag ${x.q.confidence === 'low' ? 'r' : x.q.confidence === 'medium' ? 'y' : 'g'}">ความมั่นใจ ${x.q.confidence}</span>` : ''}</summary>
@@ -578,6 +714,7 @@
       $rv.innerHTML = html || '<p class="muted">ไม่มีข้อที่ตรงกับตัวกรอง</p>';
       bindZoom($rv);
       $rv.querySelectorAll('[data-disp]').forEach(b => b.onclick = () => disputeDialog(user, a, b.dataset.disp));
+      $rv.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => { const on = toggleMark(user, a, b.dataset.mark); b.outerHTML = markBtn(user, b.dataset.mark); render(); });
     }
     document.getElementById('flt').onchange = e => { filter = e.target.value; render(); };
     bindRetake(user);
@@ -805,11 +942,12 @@
     document.getElementById('clc').onclick = async () => { await Store.clearCache(); toast('ล้างแคชแล้ว จะโหลดใหม่ครั้งถัดไป', 'ok'); };
     document.getElementById('apb').onclick = async () => {
       const t = await pickFile(); if (!t) return;
-      let json; try { json = JSON.parse(t); if (!Array.isArray(json.stems)) throw 0; } catch (e) { return toast('ไฟล์ไม่ถูกต้อง', 'bad'); }
+      let json; try { json = JSON.parse(t); if (!json.stems) json.stems = []; if (!Array.isArray(json.stems) || (!json.stems.length && !json.topics)) throw 0; } catch (e) { return toast('ไฟล์ไม่ถูกต้อง', 'bad'); }
       const nq = json.stems.reduce((n, s) => n + s.questions.length, 0);
-      if (!await confirmBox('เพิ่มข้อสอบ', `${json.stems.length} stem (${nq} ข้อ)${(json.sets || []).length ? `, ชุดข้อสอบใหม่ ${json.sets.length} ชุด: ${json.sets.map(x => esc(x.name)).join(', ')}` : ''} — เพิ่มเข้าคลังโดยไม่ลบของเดิม?`, 'เพิ่ม')) return;
+      const nt = Object.keys(json.topics || {}).length;
+      if (!await confirmBox('เพิ่ม/อัปเดตคลังข้อสอบ', `${json.stems.length ? `${json.stems.length} stem (${nq} ข้อ) — stem ที่ id ซ้ำจะถูกแทนที่ด้วยเวอร์ชันใหม่` : ''}${nt ? `${json.stems.length ? '<br>' : ''}ป้ายหัวข้อ (เรื่อง) ${nt} stem` : ''}${(json.sets || []).length ? `, ชุดข้อสอบใหม่ ${json.sets.length} ชุด: ${json.sets.map(x => esc(x.name)).join(', ')}` : ''} — เพิ่มเข้าคลังโดยไม่ลบของเดิม?`, 'เพิ่ม')) return;
       const log = document.getElementById('alog'); log.hidden = false; log.textContent = '';
-      try { const r = await Store.appendBank(json, m => { log.textContent += m + '\n'; }); log.textContent += `เสร็จ: เพิ่ม ${r.added} stem, แทนที่ ${r.replaced}, ชุดใหม่ ${r.sets} ชุด\n`; toast('เพิ่มข้อสอบเรียบร้อย', 'ok'); }
+      try { const r = await Store.appendBank(json, m => { log.textContent += m + '\n'; }); log.textContent += `เสร็จ: เพิ่ม ${r.added} stem, แทนที่ ${r.replaced}, ติดป้ายหัวข้อ ${r.patched} stem, ชุดใหม่ ${r.sets} ชุด\n`; toast('เพิ่มข้อสอบเรียบร้อย', 'ok'); }
       catch (e) { log.textContent += 'ผิดพลาด: ' + e.message + '\n'; }
     };
     document.getElementById('imb').onclick = async () => {
@@ -847,7 +985,9 @@
       case 'partdone': return viewPartDone(user, a1);
       case 'result': return viewResult(user, a1, a2);
       case 'admin': return viewAdmin(user, a1 || 'sets');
-      default: return viewHome(user);
+      case 'test': return viewHome(user);
+      case 'review': return a1 === 'results' ? viewReviewResults(user) : a1 === 'marks' ? viewMarks(user) : viewReview(user);
+      default: return viewStart(user);
     }
   }
   window.addEventListener('hashchange', route);
